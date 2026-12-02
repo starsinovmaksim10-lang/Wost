@@ -1,0 +1,45 @@
+name: Build Wost APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Generate Android project files
+        run: |
+          mkdir -p /tmp/wost_backup
+          cp -r lib /tmp/wost_backup/
+          cp pubspec.yaml /tmp/wost_backup/
+          flutter create --platforms=android --org com.wost.messenger --project-name wost .
+          rm -rf lib pubspec.yaml
+          cp -r /tmp/wost_backup/lib .
+          cp /tmp/wost_backup/pubspec.yaml .
+          sed -i 's/android:label="wost"/android:label="Wost"/g' android/app/src/main/AndroidManifest.xml
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Build Release APK
+        run: flutter build apk --release
+
+      - name: Upload Wost APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wost-v0.1-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
