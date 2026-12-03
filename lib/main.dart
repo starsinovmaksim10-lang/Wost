@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -19,6 +20,7 @@ SupabaseClient get supabase => Supabase.instance.client;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   await Supabase.initialize(
     url: kSupabaseUrl,
     anonKey: kSupabaseKey,
@@ -29,36 +31,200 @@ Future<void> main() async {
 }
 
 // ==========================================
-// ПЛАВНЫЕ ПЕРЕХОДЫ МЕЖДУ ВСЕМИ ЭКРАНАМИ
+// ФИЗИКА НАЖАТИЙ, СТЕКЛО И ПЛАВНЫЕ ПЕРЕХОДЫ
 // ==========================================
 
 class WostPageRoute<T> extends PageRouteBuilder<T> {
   WostPageRoute({required Widget page})
       : super(
-          transitionDuration: const Duration(milliseconds: 320),
-          reverseTransitionDuration: const Duration(milliseconds: 260),
+          transitionDuration: const Duration(milliseconds: 340),
+          reverseTransitionDuration: const Duration(milliseconds: 280),
           pageBuilder: (_, __, ___) => page,
-          transitionsBuilder: (_, animation, __, child) {
+          transitionsBuilder: (_, animation, secondaryAnimation, child) {
             final curved = CurvedAnimation(
               parent: animation,
-              curve: Curves.easeOutCubic,
-              reverseCurve: Curves.easeInCubic,
+              curve: Curves.easeOutQuart,
+              reverseCurve: Curves.easeInQuart,
             );
             return FadeTransition(
-              opacity: curved,
+              opacity: Tween<double>(begin: 0.0, end: 1.0).animate(curved),
               child: SlideTransition(
                 position: Tween<Offset>(
-                  begin: const Offset(0.06, 0.0),
+                  begin: const Offset(0.08, 0.0),
                   end: Offset.zero,
                 ).animate(curved),
-                child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
-                  child: child,
-                ),
+                child: child,
               ),
             );
           },
         );
+}
+
+class WostTap extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final double pressedScale;
+
+  const WostTap({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.pressedScale = 0.965,
+  });
+
+  @override
+  State<WostTap> createState() => _WostTapState();
+}
+
+class _WostTapState extends State<WostTap> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapUp: (_) => setState(() => _down = false),
+      onTapCancel: () => setState(() => _down = false),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        widget.onTap?.call();
+      },
+      onLongPress: widget.onLongPress != null
+          ? () {
+              HapticFeedback.mediumImpact();
+              widget.onLongPress?.call();
+            }
+          : null,
+      child: AnimatedScale(
+        scale: _down ? widget.pressedScale : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class WostGlass extends StatelessWidget {
+  final Widget child;
+  final double borderRadius;
+  final EdgeInsetsGeometry? padding;
+  final double? width;
+  final double? height;
+  final Color? color;
+  final Color? borderColor;
+  final double blur;
+  final List<BoxShadow>? shadows;
+
+  const WostGlass({
+    super.key,
+    required this.child,
+    this.borderRadius = 24,
+    this.padding,
+    this.width,
+    this.height,
+    this.color,
+    this.borderColor,
+    this.blur = 18,
+    this.shadows,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(borderRadius),
+        boxShadow: shadows,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(borderRadius),
+              border: borderColor != null
+                  ? Border.all(color: borderColor!, width: 0.8)
+                  : null,
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class WostAmbientBackground extends StatelessWidget {
+  final WostSettings settings;
+  final Widget child;
+
+  const WostAmbientBackground({
+    super.key,
+    required this.settings,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = settings;
+    final showGlow = s.themeType != WostThemeType.amoled;
+    return Container(
+      color: s.bgColor,
+      child: Stack(
+        children: [
+          if (showGlow)
+            Positioned(
+              top: -110,
+              right: -80,
+              child: IgnorePointer(
+                child: Container(
+                  width: 300,
+                  height: 300,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        s.accentColor.withAlpha(s.isLight ? 30 : 42),
+                        s.accentColor.withAlpha(0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (showGlow)
+            Positioned(
+              top: 120,
+              left: -130,
+              child: IgnorePointer(
+                child: Container(
+                  width: 280,
+                  height: 280,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        s.accentSecondary.withAlpha(s.isLight ? 22 : 28),
+                        s.accentSecondary.withAlpha(0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          child,
+        ],
+      ),
+    );
+  }
 }
 
 // ==========================================
@@ -214,14 +380,14 @@ class WostChatSummary {
   }
 
   List<Color> get avatarGradient {
-    if (isSaved) return const [Color(0xFF3390EC), Color(0xFF1D4ED8)];
+    if (isSaved) return const [Color(0xFF38BDF8), Color(0xFF2563EB)];
     final palettes = [
-      const [Color(0xFF6366F1), Color(0xFF3B82F6)],
-      const [Color(0xFFEC4899), Color(0xFFF43F5E)],
-      const [Color(0xFF10B981), Color(0xFF059669)],
-      const [Color(0xFFF59E0B), Color(0xFFD97706)],
-      const [Color(0xFF8B5CF6), Color(0xFF6D28D9)],
-      const [Color(0xFF06B6D4), Color(0xFF0284C7)],
+      const [Color(0xFF60A5FA), Color(0xFF4F46E5)],
+      const [Color(0xFFF472B6), Color(0xFFE11D48)],
+      const [Color(0xFF34D399), Color(0xFF059669)],
+      const [Color(0xFFFBBF24), Color(0xFFEA580C)],
+      const [Color(0xFFA78BFA), Color(0xFF7C3AED)],
+      const [Color(0xFF22D3EE), Color(0xFF0284C7)],
     ];
     return palettes[id.hashCode.abs() % palettes.length];
   }
@@ -270,7 +436,7 @@ class WostMessage {
 }
 
 // ==========================================
-// УНИВЕРСАЛЬНЫЙ КРУГЛЫЙ АВАТАР (ФОТО ИЛИ БУКВА)
+// УНИВЕРСАЛЬНЫЙ АВАТАР
 // ==========================================
 
 class WostAvatar extends StatelessWidget {
@@ -307,6 +473,13 @@ class WostAvatar extends StatelessWidget {
               end: Alignment.bottomRight,
               colors: gradient,
             ),
+            boxShadow: [
+              BoxShadow(
+                color: gradient.last.withAlpha(55),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
           ),
           clipBehavior: Clip.antiAlias,
           alignment: Alignment.center,
@@ -322,15 +495,15 @@ class WostAvatar extends StatelessWidget {
         ),
         if (showOnline)
           Positioned(
-            right: 0,
-            bottom: 0,
+            right: -1,
+            bottom: -1,
             child: Container(
-              width: size * 0.28,
-              height: size * 0.28,
+              width: size * 0.27,
+              height: size * 0.27,
               decoration: BoxDecoration(
                 color: const Color(0xFF22C55E),
                 shape: BoxShape.circle,
-                border: Border.all(color: borderBgColor, width: 2),
+                border: Border.all(color: borderBgColor, width: 2.2),
               ),
             ),
           ),
@@ -343,22 +516,22 @@ class WostAvatar extends StatelessWidget {
       letter,
       style: TextStyle(
         color: Colors.white,
-        fontSize: size * 0.42,
-        fontWeight: FontWeight.bold,
+        fontSize: size * 0.40,
+        fontWeight: FontWeight.w700,
       ),
     );
   }
 }
 
 // ==========================================
-// НАСТРОЙКИ, ПАПКИ И КОНТАКТЫ (СОХРАНЕНИЕ НА УСТРОЙСТВЕ)
+// СИСТЕМА ТЕМ, ЦВЕТОВ И НАСТРОЕК
 // ==========================================
 
 class WostSettings extends ChangeNotifier {
   WostThemeType themeType = WostThemeType.darkBlue;
   int accentIndex = 0;
   double fontSize = 15.0;
-  double bubbleRadius = 18.0;
+  double bubbleRadius = 20.0;
   int wallpaperIndex = 0;
 
   bool notificationsEnabled = true;
@@ -378,31 +551,43 @@ class WostSettings extends ChangeNotifier {
   bool dataSaver = false;
   double cacheSizeMb = 12.4;
 
-  // Настраиваемые папки чатов (можно убирать все — зона исчезнет)
   List<WostFolder> folders = [];
-
-  // Сохранённые контакты и кастомные имена («как ты его записал»)
   StringList savedContactIds = [];
   StringMap contactAliases = {};
 
   final List<Color> accentPalette = const [
-    Color(0xFF3390EC),
-    Color(0xFF8B5CF6),
-    Color(0xFF10B981),
-    Color(0xFFEC4899),
-    Color(0xFFF59E0B),
-    Color(0xFFEF4444),
+    Color(0xFF3B82F6), // Кристально-синий
+    Color(0xFF8B5CF6), // Ультрафиолет
+    Color(0xFF10B981), // Изумруд
+    Color(0xFFEC4899), // Неоновая роза
+    Color(0xFFF59E0B), // Тёплый янтарь
+    Color(0xFFEF4444), // Рубин
   ];
 
   final List<String> wallpaperNames = const [
-    'Стандарт',
+    'Обсидиан',
     'Глубокий космос',
-    'Северное сияние',
+    'Аврора',
     'Ночной закат',
     'Неон',
   ];
 
   Color get accentColor => accentPalette[accentIndex % accentPalette.length];
+
+  Color get accentSecondary {
+    final hsl = HSLColor.fromColor(accentColor);
+    final shifted = (hsl.hue + 26) % 360;
+    return hsl
+        .withHue(shifted)
+        .withLightness((hsl.lightness - 0.06).clamp(0.25, 0.72))
+        .toColor();
+  }
+
+  LinearGradient get accentGradient => LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [accentColor, accentSecondary],
+      );
 
   List<WostFolder> _defaultFolders() => [
         WostFolder(id: 'f_all', name: 'Все', kind: WostFolderKind.all),
@@ -419,7 +604,7 @@ class WostSettings extends ChangeNotifier {
         WostThemeType.values[tIdx.clamp(0, WostThemeType.values.length - 1)];
     accentIndex = prefs.getInt('accentIndex') ?? 0;
     fontSize = prefs.getDouble('fontSize') ?? 15.0;
-    bubbleRadius = prefs.getDouble('bubbleRadius') ?? 18.0;
+    bubbleRadius = prefs.getDouble('bubbleRadius') ?? 20.0;
     wallpaperIndex = prefs.getInt('wallpaperIndex') ?? 0;
 
     notificationsEnabled = prefs.getBool('notificationsEnabled') ?? true;
@@ -446,9 +631,8 @@ class WostSettings extends ChangeNotifier {
     } else {
       try {
         final decoded = jsonDecode(rawFolders) as List;
-        folders = decoded
-            .map((e) => WostFolder.fromMap(e as JsonMap))
-            .toList();
+        folders =
+            decoded.map((e) => WostFolder.fromMap(e as JsonMap)).toList();
       } catch (_) {
         folders = _defaultFolders();
       }
@@ -509,7 +693,6 @@ class WostSettings extends ChangeNotifier {
     _save();
   }
 
-  // Управление папками
   void addFolder(String name, WostFolderKind kind, {StringList? chatIds}) {
     final clean = name.trim();
     if (clean.isEmpty) return;
@@ -551,7 +734,6 @@ class WostSettings extends ChangeNotifier {
     });
   }
 
-  // Управление контактами и кастомными именами
   String resolveProfileName(WostProfile profile) {
     final alias = contactAliases[profile.id];
     if (alias != null && alias.trim().isNotEmpty) return alias.trim();
@@ -571,13 +753,6 @@ class WostSettings extends ChangeNotifier {
           contactAliases[userId] = clean;
         }
       }
-    });
-  }
-
-  void removeContact(String userId) {
-    updateAndSave(() {
-      savedContactIds.remove(userId);
-      contactAliases.remove(userId);
     });
   }
 
@@ -602,76 +777,78 @@ class WostSettings extends ChangeNotifier {
   Color get bgColor {
     switch (themeType) {
       case WostThemeType.darkBlue:
-        return const Color(0xFF131C26);
+        return const Color(0xFF0B0F17);
       case WostThemeType.dark:
-        return const Color(0xFF141417);
+        return const Color(0xFF0E0E12);
       case WostThemeType.amoled:
         return const Color(0xFF000000);
       case WostThemeType.light:
-        return const Color(0xFFF5F7FA);
-    }
-  }
-
-  Color get appBarColor {
-    switch (themeType) {
-      case WostThemeType.darkBlue:
-        return const Color(0xFF1D2836);
-      case WostThemeType.dark:
-        return const Color(0xFF202024);
-      case WostThemeType.amoled:
-        return const Color(0xFF0E0E10);
-      case WostThemeType.light:
-        return accentColor;
+        return const Color(0xFFF2F5F9);
     }
   }
 
   Color get surfaceColor {
     switch (themeType) {
       case WostThemeType.darkBlue:
-        return const Color(0xFF1D2937);
+        return const Color(0xFF151C28);
       case WostThemeType.dark:
-        return const Color(0xFF222227);
+        return const Color(0xFF18181E);
       case WostThemeType.amoled:
-        return const Color(0xFF141418);
+        return const Color(0xFF111115);
       case WostThemeType.light:
         return const Color(0xFFFFFFFF);
     }
   }
 
-  Color get chatBgColor {
-    switch (themeType) {
-      case WostThemeType.darkBlue:
-        return const Color(0xFF0E1621);
-      case WostThemeType.dark:
-        return const Color(0xFF121214);
-      case WostThemeType.amoled:
-        return const Color(0xFF000000);
-      case WostThemeType.light:
-        return const Color(0xFFE5EDF5);
-    }
-  }
+  Color get glassFill => isLight
+      ? Colors.white.withAlpha(222)
+      : Colors.white.withAlpha(themeType == WostThemeType.amoled ? 18 : 14);
+
+  Color get glassStrongFill => isLight
+      ? Colors.white.withAlpha(238)
+      : surfaceColor.withAlpha(218);
+
+  Color get glassBorder => isLight
+      ? Colors.black.withAlpha(14)
+      : Colors.white.withAlpha(20);
+
+  List<BoxShadow> get cardShadow => isLight
+      ? [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withAlpha(15),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ]
+      : [
+          BoxShadow(
+            color: Colors.black.withAlpha(55),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ];
 
   Color get incomingBubbleColor {
     switch (themeType) {
       case WostThemeType.darkBlue:
-        return const Color(0xFF182533);
+        return const Color(0xFF182232);
       case WostThemeType.dark:
-        return const Color(0xFF27272A);
+        return const Color(0xFF202027);
       case WostThemeType.amoled:
-        return const Color(0xFF18181B);
+        return const Color(0xFF17171B);
       case WostThemeType.light:
         return const Color(0xFFFFFFFF);
     }
   }
 
   Color get textColor =>
-      isLight ? const Color(0xFF111827) : const Color(0xFFF3F4F6);
+      isLight ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
 
   Color get subTextColor =>
-      isLight ? const Color(0xFF6B7280) : const Color(0xFF8B9BB0);
+      isLight ? const Color(0xFF64748B) : const Color(0xFF8B99AF);
 
   Color get dividerColor =>
-      isLight ? const Color(0xFFE2E8F0) : const Color(0xFF2A3848);
+      isLight ? const Color(0xFFE2E8F0) : Colors.white.withAlpha(16);
 
   BoxDecoration getChatBackgroundDecoration() {
     switch (wallpaperIndex) {
@@ -680,7 +857,7 @@ class WostSettings extends ChangeNotifier {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF0F172A), Color(0xFF1E1B4B), Color(0xFF090D16)],
+            colors: [Color(0xFF090D18), Color(0xFF161336), Color(0xFF070A12)],
           ),
         );
       case 2:
@@ -688,7 +865,7 @@ class WostSettings extends ChangeNotifier {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0xFF064E3B), Color(0xFF0F172A), Color(0xFF1E3A8A)],
+            colors: [Color(0xFF063A32), Color(0xFF0B1120), Color(0xFF162552)],
           ),
         );
       case 3:
@@ -696,7 +873,7 @@ class WostSettings extends ChangeNotifier {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF4C1D95), Color(0xFF831843), Color(0xFF1F2937)],
+            colors: [Color(0xFF2D1254), Color(0xFF561237), Color(0xFF111520)],
           ),
         );
       case 4:
@@ -705,14 +882,22 @@ class WostSettings extends ChangeNotifier {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              accentColor.withAlpha(70),
-              chatBgColor,
-              accentColor.withAlpha(40),
+              accentColor.withAlpha(48),
+              bgColor,
+              accentSecondary.withAlpha(38),
             ],
           ),
         );
       default:
-        return BoxDecoration(color: chatBgColor);
+        return BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: isLight
+                ? const [Color(0xFFEDF2F8), Color(0xFFE3EAF4)]
+                : [bgColor, const Color(0xFF070A10)],
+          ),
+        );
     }
   }
 }
@@ -732,6 +917,16 @@ class WostRoot extends StatelessWidget {
       builder: (context, _) {
         final brightness =
             settings.isLight ? Brightness.light : Brightness.dark;
+        SystemChrome.setSystemUIOverlayStyle(
+          SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness:
+                settings.isLight ? Brightness.dark : Brightness.light,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarIconBrightness:
+                settings.isLight ? Brightness.dark : Brightness.light,
+          ),
+        );
         return MaterialApp(
           title: 'Wost',
           debugShowCheckedModeBanner: false,
@@ -739,14 +934,23 @@ class WostRoot extends StatelessWidget {
             useMaterial3: true,
             brightness: brightness,
             scaffoldBackgroundColor: settings.bgColor,
+            splashFactory: NoSplash.splashFactory,
             colorScheme: ColorScheme.fromSeed(
               seedColor: settings.accentColor,
               brightness: brightness,
             ).copyWith(primary: settings.accentColor),
             appBarTheme: AppBarTheme(
-              backgroundColor: settings.appBarColor,
-              foregroundColor: Colors.white,
+              backgroundColor: Colors.transparent,
+              foregroundColor: settings.textColor,
               elevation: 0,
+              scrolledUnderElevation: 0,
+              centerTitle: true,
+              titleTextStyle: TextStyle(
+                color: settings.textColor,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+              ),
             ),
           ),
           home: settings.isAppLocked
@@ -778,7 +982,7 @@ class AuthGate extends StatelessWidget {
 }
 
 // ==========================================
-// ЭКРАН ВХОДА И РЕГИСТРАЦИИ ПО ПОЧТЕ
+// ЭКРАН ВХОДА И РЕГИСТРАЦИИ
 // ==========================================
 
 class AuthScreen extends StatefulWidget {
@@ -873,7 +1077,7 @@ class _AuthScreenState extends State<AuthScreen> {
           throw 'Введи имя (минимум 2 символа)';
         }
         if (!_isValidUsername(uname)) {
-          throw 'Юзернейм: от 3 до 24 символов, только английские буквы, цифры и _';
+          throw 'Юзернейм: 3–24 символа, только английские буквы, цифры и _';
         }
 
         final isFree = await supabase.rpc(
@@ -904,7 +1108,7 @@ class _AuthScreenState extends State<AuthScreen> {
           'email': email,
           'username': uname,
           'display_name': name,
-          'bio': 'Новый пользователь Wost',
+          'bio': 'В Wost',
         });
 
         final savedChat = await supabase
@@ -926,8 +1130,7 @@ class _AuthScreenState extends State<AuthScreen> {
         await supabase.from('messages').insert({
           'chat_id': savedChat['id'],
           'sender_id': user.id,
-          'content':
-              'Добро пожаловать в Wost, $name! Это твоё облачное Избранное.',
+          'content': 'Добро пожаловать в Wost, $name! Это твоё Избранное.',
         });
       } else {
         await supabase.auth.signInWithPassword(
@@ -968,178 +1171,213 @@ class _AuthScreenState extends State<AuthScreen> {
   Widget build(BuildContext context) {
     final s = widget.settings;
     return Scaffold(
-      backgroundColor: s.bgColor,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 82,
-                    height: 82,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        colors: [s.accentColor, const Color(0xFF6366F1)],
+      body: WostAmbientBackground(
+        settings: s,
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 78,
+                      height: 78,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(26),
+                        gradient: s.accentGradient,
+                        boxShadow: [
+                          BoxShadow(
+                            color: s.accentColor.withAlpha(110),
+                            blurRadius: 28,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      alignment: Alignment.center,
+                      child: const Text(
+                        'W',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 38,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      'W',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 42,
-                        fontWeight: FontWeight.bold,
-                      ),
+                  ),
+                  const SizedBox(height: 22),
+                  Text(
+                    isRegister ? 'Создать аккаунт' : 'С возвращением',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: s.textColor,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
                     ),
                   ),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  isRegister ? 'Создать аккаунт Wost' : 'Вход в Wost',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: s.textColor,
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
+                  const SizedBox(height: 6),
+                  Text(
+                    isRegister
+                        ? 'Займи свой уникальный @юзернейм в Wost'
+                        : 'Войди по почте и паролю',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: s.subTextColor, fontSize: 14),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  isRegister
-                      ? 'Твой уникальный @юзернейм закрепится навсегда'
-                      : 'Войди по почте и паролю',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: s.subTextColor, fontSize: 14),
-                ),
-                const SizedBox(height: 26),
-                if (isRegister) ...[
-                  _inputField(
-                    s,
-                    controller: _nameCtrl,
-                    label: 'Имя',
-                    icon: Icons.person_outline_rounded,
-                  ),
-                  const SizedBox(height: 12),
-                  _inputField(
-                    s,
-                    controller: _usernameCtrl,
-                    label: 'Юзернейм (например, max_wost)',
-                    icon: Icons.alternate_email_rounded,
-                    onChanged: _onUsernameChanged,
-                    suffix: checkingUsername
-                        ? const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                  const SizedBox(height: 28),
+                  WostGlass(
+                    borderRadius: 28,
+                    padding: const EdgeInsets.all(18),
+                    color: s.glassFill,
+                    borderColor: s.glassBorder,
+                    shadows: s.cardShadow,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (isRegister) ...[
+                          _field(
+                            s,
+                            controller: _nameCtrl,
+                            hint: 'Имя',
+                            icon: Icons.person_outline_rounded,
+                          ),
+                          const SizedBox(height: 10),
+                          _field(
+                            s,
+                            controller: _usernameCtrl,
+                            hint: 'Юзернейм (например, max_wost)',
+                            icon: Icons.alternate_email_rounded,
+                            onChanged: _onUsernameChanged,
+                            suffix: checkingUsername
+                                ? const Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2),
+                                    ),
+                                  )
+                                : usernameAvailable == true
+                                    ? const Icon(Icons.check_circle_rounded,
+                                        color: Color(0xFF22C55E), size: 20)
+                                    : usernameAvailable == false
+                                        ? const Icon(Icons.cancel_rounded,
+                                            color: Colors.redAccent, size: 20)
+                                        : null,
+                          ),
+                          if (usernameAvailable == false)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 6, left: 10),
+                              child: Text(
+                                'Юзернейм уже занят',
+                                style: TextStyle(
+                                    color: Colors.redAccent, fontSize: 12),
+                              ),
+                            )
+                          else if (usernameAvailable == true)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 6, left: 10),
+                              child: Text(
+                                'Юзернейм свободен',
+                                style: TextStyle(
+                                    color: Color(0xFF22C55E), fontSize: 12),
+                              ),
                             ),
-                          )
-                        : usernameAvailable == true
-                            ? const Icon(Icons.check_circle_rounded,
-                                color: Colors.green)
-                            : usernameAvailable == false
-                                ? const Icon(Icons.cancel_rounded,
-                                    color: Colors.redAccent)
-                                : null,
-                  ),
-                  if (usernameAvailable == false)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6, left: 6),
-                      child: Text(
-                        'Этот юзернейм уже занят',
-                        style: TextStyle(color: Colors.redAccent, fontSize: 12),
-                      ),
-                    )
-                  else if (usernameAvailable == true)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6, left: 6),
-                      child: Text(
-                        'Юзернейм свободен!',
-                        style: TextStyle(color: Colors.green, fontSize: 12),
-                      ),
-                    ),
-                  const SizedBox(height: 12),
-                ],
-                _inputField(
-                  s,
-                  controller: _emailCtrl,
-                  label: 'Электронная почта',
-                  icon: Icons.email_outlined,
-                  keyboardType: TextInputType.emailAddress,
-                ),
-                const SizedBox(height: 12),
-                _inputField(
-                  s,
-                  controller: _passwordCtrl,
-                  label: 'Пароль (от 6 символов)',
-                  icon: Icons.lock_outline_rounded,
-                  obscure: true,
-                ),
-                if (errorMessage != null) ...[
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.redAccent.withAlpha(35),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      errorMessage!,
-                      style: const TextStyle(
-                          color: Colors.redAccent, fontSize: 13),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 20),
-                SizedBox(
-                  height: 52,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: s.accentColor,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    onPressed: loading ? null : _submit,
-                    child: loading
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: Colors.white,
+                          const SizedBox(height: 10),
+                        ],
+                        _field(
+                          s,
+                          controller: _emailCtrl,
+                          hint: 'Электронная почта',
+                          icon: Icons.mail_outline_rounded,
+                          keyboardType: TextInputType.emailAddress,
+                        ),
+                        const SizedBox(height: 10),
+                        _field(
+                          s,
+                          controller: _passwordCtrl,
+                          hint: 'Пароль (от 6 символов)',
+                          icon: Icons.lock_outline_rounded,
+                          obscure: true,
+                        ),
+                        if (errorMessage != null) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent.withAlpha(28),
+                              borderRadius: BorderRadius.circular(14),
                             ),
-                          )
-                        : Text(
-                            isRegister ? 'Зарегистрироваться' : 'Войти',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
+                            child: Text(
+                              errorMessage!,
+                              style: const TextStyle(
+                                  color: Colors.redAccent, fontSize: 13),
                             ),
                           ),
+                        ],
+                        const SizedBox(height: 16),
+                        WostTap(
+                          onTap: loading ? null : _submit,
+                          child: Container(
+                            height: 52,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              gradient: s.accentGradient,
+                              borderRadius: BorderRadius.circular(18),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: s.accentColor.withAlpha(90),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: loading
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : Text(
+                                    isRegister ? 'Продолжить' : 'Войти',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      isRegister = !isRegister;
-                      errorMessage = null;
-                    });
-                  },
-                  child: Text(
-                    isRegister
-                        ? 'Уже есть аккаунт? Войти'
-                        : 'Нет аккаунта? Зарегистрироваться',
-                    style: TextStyle(color: s.accentColor),
+                  const SizedBox(height: 16),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        isRegister = !isRegister;
+                        errorMessage = null;
+                      });
+                    },
+                    child: Text(
+                      isRegister
+                          ? 'Уже есть аккаунт? Войти'
+                          : 'Нет аккаунта? Зарегистрироваться',
+                      style: TextStyle(
+                        color: s.accentColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1147,10 +1385,10 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  Widget _inputField(
+  Widget _field(
     WostSettings s, {
     required TextEditingController controller,
-    required String label,
+    required String hint,
     required IconData icon,
     bool obscure = false,
     TextInputType? keyboardType,
@@ -1162,16 +1400,20 @@ class _AuthScreenState extends State<AuthScreen> {
       obscureText: obscure,
       keyboardType: keyboardType,
       onChanged: onChanged,
-      style: TextStyle(color: s.textColor),
+      style: TextStyle(color: s.textColor, fontSize: 15),
       decoration: InputDecoration(
-        labelText: label,
-        labelStyle: TextStyle(color: s.subTextColor),
-        prefixIcon: Icon(icon, color: s.subTextColor),
+        hintText: hint,
+        hintStyle: TextStyle(color: s.subTextColor, fontSize: 14.5),
+        prefixIcon: Icon(icon, color: s.subTextColor, size: 20),
         suffixIcon: suffix,
         filled: true,
-        fillColor: s.surfaceColor,
+        fillColor: s.isLight
+            ? const Color(0xFFF1F5F9)
+            : Colors.black.withAlpha(55),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide.none,
         ),
       ),
@@ -1180,7 +1422,7 @@ class _AuthScreenState extends State<AuthScreen> {
 }
 
 // ==========================================
-// ГЛАВНЫЙ ЭКРАН ПО ЭСКИЗУ WOST v0.3
+// ГЛАВНЫЙ ЭКРАН (ЭСТЕТИКА WOST + ТВОЙ ЭСКИЗ)
 // ==========================================
 
 class HomeScreen extends StatefulWidget {
@@ -1197,7 +1439,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<WostProfile> contactProfiles = [];
   bool loading = true;
 
-  // 0 = Контакты (слева), 1 = Чаты (справа, открыто по умолчанию)
+  // 0 = Контакты (слева), 1 = Чаты (справа)
   int currentTab = 1;
   late final PageController _pageCtrl;
 
@@ -1286,7 +1528,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _subscribeRealtime() {
     _realtimeChannel = supabase
-        .channel('wost_home_v3_$_myId')
+        .channel('wost_home_v4_$_myId')
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',
@@ -1462,8 +1704,8 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => currentTab = index);
     _pageCtrl.animateToPage(
       index,
-      duration: const Duration(milliseconds: 320),
-      curve: Curves.easeOutCubic,
+      duration: const Duration(milliseconds: 340),
+      curve: Curves.easeOutQuart,
     );
   }
 
@@ -1625,13 +1867,14 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: s.surfaceColor,
-        title: Text('Записать контакт', style: TextStyle(color: s.textColor)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text('Имя контакта', style: TextStyle(color: s.textColor)),
         content: TextField(
           controller: ctrl,
           style: TextStyle(color: s.textColor),
           decoration: InputDecoration(
-            labelText: 'Имя (как будет видно у тебя)',
-            labelStyle: TextStyle(color: s.subTextColor),
+            hintText: 'Как записать собеседника',
+            hintStyle: TextStyle(color: s.subTextColor),
             filled: true,
             fillColor: s.bgColor,
             border: OutlineInputBorder(
@@ -1667,14 +1910,23 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       backgroundColor: s.surfaceColor,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Container(
+                width: 38,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: s.subTextColor.withAlpha(80),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
               if (chat.otherUser != null)
                 ListTile(
                   leading: Icon(Icons.edit_note_rounded, color: s.accentColor),
@@ -1707,7 +1959,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ListTile(
                 leading: Icon(Icons.create_new_folder_outlined,
                     color: s.subTextColor),
-                title: Text('Управление папками',
+                title: Text('Настроить папки',
                     style: TextStyle(color: s.textColor)),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -1755,220 +2007,253 @@ class _HomeScreenState extends State<HomeScreen> {
       animation: widget.settings,
       builder: (context, _) {
         final s = widget.settings;
-        return Scaffold(
-          backgroundColor: s.bgColor,
-          body: Stack(
-            children: [
-              SafeArea(
-                bottom: false,
-                child: Column(
-                  children: [
-                    // ВЕРХНЯЯ ШАПКА ПО ЭСКИЗУ:
-                    // слева шестерёнка, сверху центр под камеру, справа круглая аватарка
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          // Левая шестерёнка -> Настройки
-                          InkWell(
-                            borderRadius: BorderRadius.circular(24),
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                WostPageRoute(
-                                  page: SettingsScreen(
-                                    settings: s,
-                                    profile: myProfile,
-                                    allChats: chats,
-                                    onProfileUpdated: _ensureMyProfile,
-                                  ),
-                                ),
-                              );
-                            },
-                            child: Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: s.surfaceColor,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: s.dividerColor,
-                                  width: 1,
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.settings_rounded,
-                                color: s.textColor,
-                                size: 24,
-                              ),
-                            ),
-                          ),
-                          // Центр свободен под фронтальную камеру телефона
-                          const SizedBox(width: 44),
-                          // Правая аватарка -> Профиль
-                          GestureDetector(
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                WostPageRoute(
-                                  page: ProfileScreen(
-                                    settings: s,
-                                    profile: myProfile,
-                                    onProfileUpdated: _ensureMyProfile,
-                                    onOpenSaved: _openSavedMessages,
-                                  ),
-                                ),
-                              );
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.all(2),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: s.accentColor,
-                                  width: 2,
-                                ),
-                              ),
-                              child: WostAvatar(
-                                imageUrl: myProfile?.avatarUrl,
-                                letter: myProfile?.avatarLetter ?? 'W',
-                                size: 40,
-                                gradient: [
-                                  s.accentColor,
-                                  const Color(0xFF6366F1),
-                                ],
-                                borderBgColor: s.bgColor,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+        final bottomInset = MediaQuery.of(context).padding.bottom;
 
-                    // ЧУТЬ НИЖЕ ПОСЕРЕДИНЕ — НАЗВАНИЕ МЕССЕНДЖЕРА WOST
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            'Wost',
-                            style: TextStyle(
-                              color: s.textColor,
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.2,
+        return Scaffold(
+          body: WostAmbientBackground(
+            settings: s,
+            child: Stack(
+              children: [
+                SafeArea(
+                  bottom: false,
+                  child: Column(
+                    children: [
+                      // ВЕРХНЯЯ ПАНЕЛЬ:
+                      // слева шестерёнка, центр под камеру, справа аватарка
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            WostTap(
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  WostPageRoute(
+                                    page: SettingsScreen(
+                                      settings: s,
+                                      profile: myProfile,
+                                      allChats: chats,
+                                      onProfileUpdated: _ensureMyProfile,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: WostGlass(
+                                width: 44,
+                                height: 44,
+                                borderRadius: 22,
+                                color: s.glassFill,
+                                borderColor: s.glassBorder,
+                                shadows: s.isLight ? s.cardShadow : null,
+                                child: Icon(
+                                  Icons.settings_rounded,
+                                  color: s.textColor,
+                                  size: 22,
+                                ),
+                              ),
                             ),
-                          ),
-                          if (s.passcode != null) ...[
-                            const SizedBox(width: 8),
-                            GestureDetector(
-                              onTap: s.lockApp,
-                              child: Icon(
-                                Icons.lock_open_rounded,
-                                size: 18,
-                                color: s.subTextColor,
+                            // Свободный центр под фронтальную камеру
+                            const SizedBox(width: 44),
+                            WostTap(
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  WostPageRoute(
+                                    page: ProfileScreen(
+                                      settings: s,
+                                      profile: myProfile,
+                                      onProfileUpdated: _ensureMyProfile,
+                                      onOpenSaved: _openSavedMessages,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(2.2),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: s.accentGradient,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: s.accentColor.withAlpha(75),
+                                      blurRadius: 14,
+                                      offset: const Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
+                                child: WostAvatar(
+                                  imageUrl: myProfile?.avatarUrl,
+                                  letter: myProfile?.avatarLetter ?? 'W',
+                                  size: 40,
+                                  gradient: [s.accentColor, s.accentSecondary],
+                                  borderBgColor: s.bgColor,
+                                ),
                               ),
                             ),
                           ],
-                        ],
+                        ),
+                      ),
+
+                      // ЧУТЬ НИЖЕ ПО ЦЕНТРУ — ЛОГОТИП WOST
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, bottom: 14),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ShaderMask(
+                              shaderCallback: (bounds) => LinearGradient(
+                                colors: [
+                                  s.textColor,
+                                  s.isLight
+                                      ? s.accentColor
+                                      : s.textColor.withAlpha(205),
+                                ],
+                              ).createShader(bounds),
+                              child: const Text(
+                                'Wost',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 30,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.6,
+                                  height: 1.05,
+                                ),
+                              ),
+                            ),
+                            if (s.passcode != null) ...[
+                              const SizedBox(width: 8),
+                              WostTap(
+                                onTap: s.lockApp,
+                                child: Icon(
+                                  Icons.lock_open_rounded,
+                                  size: 18,
+                                  color: s.subTextColor,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+
+                      // КОНТАКТЫ (0) <-> ЧАТЫ (1)
+                      Expanded(
+                        child: PageView(
+                          controller: _pageCtrl,
+                          physics: const BouncingScrollPhysics(),
+                          onPageChanged: (idx) {
+                            setState(() => currentTab = idx);
+                          },
+                          children: [
+                            _buildContactsPage(s, bottomInset),
+                            _buildChatsPage(s, bottomInset),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Мягкий градиент снизу, чтобы чаты плавно уходили под кнопки
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: bottomInset + 96,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            s.bgColor.withAlpha(0),
+                            s.bgColor.withAlpha(220),
+                            s.bgColor,
+                          ],
+                        ),
                       ),
                     ),
+                  ),
+                ),
 
-                    // ПЛАВНОЕ ПЕРЕКЛЮЧЕНИЕ: КОНТАКТЫ (0) <-> ЧАТЫ (1)
-                    Expanded(
-                      child: PageView(
-                        controller: _pageCtrl,
-                        onPageChanged: (idx) {
-                          setState(() => currentTab = idx);
-                        },
-                        children: [
-                          _buildContactsPage(s),
-                          _buildChatsPage(s),
-                        ],
+                // НИЖНИЕ КНОПКИ: слева Контакты, центр пустой под свайп, справа Чаты
+                Positioned(
+                  left: 24,
+                  right: 24,
+                  bottom: bottomInset + 14,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _bottomNavButton(
+                        s: s,
+                        icon: currentTab == 0
+                            ? Icons.person_rounded
+                            : Icons.person_outline_rounded,
+                        active: currentTab == 0,
+                        onTap: () => _switchTab(0),
                       ),
-                    ),
-                  ],
+                      _bottomNavButton(
+                        s: s,
+                        icon: currentTab == 1
+                            ? Icons.chat_bubble_rounded
+                            : Icons.chat_bubble_outline_rounded,
+                        active: currentTab == 1,
+                        onTap: () => _switchTab(1),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-
-              // НИЖНИЕ КНОПКИ ПО ЭСКИЗУ:
-              // слева Контакты, центр пустой под свайп телефона, справа Чаты
-              Positioned(
-                left: 24,
-                right: 24,
-                bottom: MediaQuery.of(context).padding.bottom + 14,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    _bottomCircleButton(
-                      s: s,
-                      icon: currentTab == 0
-                          ? Icons.person_rounded
-                          : Icons.person_outline_rounded,
-                      active: currentTab == 0,
-                      onTap: () => _switchTab(0),
-                    ),
-                    _bottomCircleButton(
-                      s: s,
-                      icon: currentTab == 1
-                          ? Icons.chat_bubble_rounded
-                          : Icons.chat_bubble_outline_rounded,
-                      active: currentTab == 1,
-                      onTap: () => _switchTab(1),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _bottomCircleButton({
+  Widget _bottomNavButton({
     required WostSettings s,
     required IconData icon,
     required bool active,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    return WostTap(
+      pressedScale: 0.90,
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-        width: 58,
-        height: 58,
+        curve: Curves.easeOutQuart,
+        width: 56,
+        height: 56,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: active ? s.accentColor : s.surfaceColor.withAlpha(240),
-          border: Border.all(
-            color: active ? s.accentColor : s.dividerColor,
-            width: 1.8,
-          ),
+          gradient: active ? s.accentGradient : null,
+          color: active ? null : s.glassStrongFill,
+          border: active
+              ? null
+              : Border.all(color: s.glassBorder, width: 0.9),
           boxShadow: [
             BoxShadow(
               color: active
-                  ? s.accentColor.withAlpha(110)
-                  : Colors.black.withAlpha(50),
-              blurRadius: active ? 16 : 8,
-              offset: const Offset(0, 4),
+                  ? s.accentColor.withAlpha(115)
+                  : Colors.black.withAlpha(s.isLight ? 20 : 75),
+              blurRadius: active ? 20 : 12,
+              offset: const Offset(0, 6),
             ),
           ],
         ),
         child: Icon(
           icon,
           color: active ? Colors.white : s.subTextColor,
-          size: 27,
+          size: 25,
         ),
       ),
     );
   }
 
-  // СТРАНИЦА ЧАТОВ (ПО ЭСКИЗУ)
-  Widget _buildChatsPage(WostSettings s) {
+  // ЭКРАН ЧАТОВ
+  Widget _buildChatsPage(WostSettings s, double bottomInset) {
     final visibleChats = _chatsForCurrentFolder(s);
     final hasFolders = s.folders.isNotEmpty;
 
@@ -1980,184 +2265,148 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Column(
       children: [
-        // Зона папок (появляется если есть папки, исчезает если убрать все) + Поиск справа
+        // Зона папок + Поиск справа (идеально выровнены по одной линии)
         AnimatedSize(
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOutCubic,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutQuart,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 14, 14),
-            child: hasFolders
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      // Зона для папок с чатами
-                      Expanded(
-                        child: Container(
-                          height: 62,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: s.surfaceColor,
-                            borderRadius: BorderRadius.circular(22),
-                            border: Border.all(
-                              color: s.dividerColor,
-                              width: 1.2,
-                            ),
-                          ),
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              for (final folder in s.folders)
-                                GestureDetector(
-                                  onTap: () => setState(
-                                      () => selectedFolderId = folder.id),
-                                  onLongPress: () =>
-                                      _confirmDeleteFolder(s, folder),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 220),
-                                    curve: Curves.easeOutCubic,
-                                    margin: const EdgeInsets.only(right: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 15),
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: activeFolderId == folder.id
-                                          ? s.accentColor
-                                          : s.bgColor.withAlpha(140),
-                                      borderRadius: BorderRadius.circular(16),
-                                    ),
-                                    child: Text(
-                                      folder.name,
-                                      style: TextStyle(
-                                        color: activeFolderId == folder.id
-                                            ? Colors.white
-                                            : s.textColor,
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 13.5,
-                                      ),
-                                    ),
-                                  ),
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+            child: Row(
+              children: [
+                if (hasFolders) ...[
+                  Expanded(
+                    child: WostGlass(
+                      height: 48,
+                      borderRadius: 24,
+                      padding: const EdgeInsets.all(4),
+                      color: s.glassFill,
+                      borderColor: s.glassBorder,
+                      shadows: s.isLight ? s.cardShadow : null,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(),
+                        children: [
+                          for (final folder in s.folders)
+                            WostTap(
+                              pressedScale: 0.94,
+                              onTap: () =>
+                                  setState(() => selectedFolderId = folder.id),
+                              onLongPress: () =>
+                                  _confirmDeleteFolder(s, folder),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 240),
+                                curve: Curves.easeOutQuart,
+                                margin: const EdgeInsets.only(right: 4),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 15),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  gradient: activeFolderId == folder.id
+                                      ? s.accentGradient
+                                      : null,
+                                  borderRadius: BorderRadius.circular(20),
+                                  boxShadow: activeFolderId == folder.id
+                                      ? [
+                                          BoxShadow(
+                                            color:
+                                                s.accentColor.withAlpha(80),
+                                            blurRadius: 10,
+                                            offset: const Offset(0, 2),
+                                          ),
+                                        ]
+                                      : null,
                                 ),
-                              // Кнопка "+" для быстрого добавления/управления папками
-                              GestureDetector(
-                                onTap: () {
-                                  Navigator.push(
-                                    context,
-                                    WostPageRoute(
-                                      page: ManageFoldersScreen(
-                                        settings: s,
-                                        allChats: chats,
-                                      ),
-                                    ),
-                                  );
-                                },
-                                child: Container(
-                                  width: 40,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: s.bgColor.withAlpha(140),
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Icon(
-                                    Icons.add_rounded,
-                                    color: s.accentColor,
-                                    size: 20,
+                                child: Text(
+                                  folder.name,
+                                  style: TextStyle(
+                                    color: activeFolderId == folder.id
+                                        ? Colors.white
+                                        : s.subTextColor,
+                                    fontWeight: activeFolderId == folder.id
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    fontSize: 13.5,
                                   ),
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      // Вертикальная капсула "ПОИСК ЧАТОВ" как на эскизе
-                      GestureDetector(
-                        onTap: _openGlobalSearch,
-                        child: Container(
-                          width: 38,
-                          height: 112,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color: s.surfaceColor,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: s.dividerColor,
-                              width: 1.2,
                             ),
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.search_rounded,
-                                size: 17,
+                          WostTap(
+                            pressedScale: 0.90,
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                WostPageRoute(
+                                  page: ManageFoldersScreen(
+                                    settings: s,
+                                    allChats: chats,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: Container(
+                              width: 38,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: s.isLight
+                                    ? Colors.black.withAlpha(10)
+                                    : Colors.white.withAlpha(12),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.add_rounded,
                                 color: s.accentColor,
+                                size: 19,
                               ),
-                              const SizedBox(height: 5),
-                              Expanded(
-                                child: Center(
-                                  child: RotatedBox(
-                                    quarterTurns: 1,
-                                    child: Text(
-                                      'ПОИСК ЧАТОВ',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.clip,
-                                      style: TextStyle(
-                                        color: s.textColor,
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 0.6,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                : Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      GestureDetector(
-                        onTap: _openGlobalSearch,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: s.surfaceColor,
-                            borderRadius: BorderRadius.circular(22),
-                            border: Border.all(
-                              color: s.dividerColor,
-                              width: 1.2,
                             ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.search_rounded,
-                                  size: 18, color: s.accentColor),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Поиск чатов',
-                                style: TextStyle(
-                                  color: s.textColor,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ] else
+                  const Spacer(),
+
+                // Кнопка "Поиск" справа от зоны папок
+                WostTap(
+                  pressedScale: 0.94,
+                  onTap: _openGlobalSearch,
+                  child: WostGlass(
+                    height: 48,
+                    borderRadius: 24,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: hasFolders ? 14 : 18,
+                    ),
+                    color: s.glassFill,
+                    borderColor: s.glassBorder,
+                    shadows: s.isLight ? s.cardShadow : null,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.search_rounded,
+                          size: 19,
+                          color: s.accentColor,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          hasFolders ? 'Поиск' : 'Поиск чатов',
+                          style: TextStyle(
+                            color: s.textColor,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
+                ),
+              ],
+            ),
           ),
         ),
 
-        // СПИСОК ЧАТОВ-ПРЯМОКРУГОВ (НЕ НА ВЕСЬ ЭКРАН, ПО ЦЕНТРУ)
+        // СПИСОК ЧАТОВ-ПРЯМОКРУГОВ ПО ЦЕНТРУ
         Expanded(
           child: loading
               ? const Center(child: CircularProgressIndicator())
@@ -2165,32 +2414,48 @@ class _HomeScreenState extends State<HomeScreen> {
                   onRefresh: _loadChats,
                   child: visibleChats.isEmpty
                       ? ListView(
-                          padding: const EdgeInsets.only(bottom: 100),
+                          physics: const AlwaysScrollableScrollPhysics(
+                            parent: BouncingScrollPhysics(),
+                          ),
+                          padding: EdgeInsets.only(bottom: bottomInset + 110),
                           children: [
-                            const SizedBox(height: 70),
-                            Icon(Icons.chat_bubble_outline_rounded,
-                                size: 54, color: s.subTextColor),
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 75),
+                            Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 52,
+                              color: s.subTextColor.withAlpha(150),
+                            ),
+                            const SizedBox(height: 14),
                             Text(
-                              'В этой папке пока пусто',
+                              'Здесь пока тихо',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: s.textColor,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Нажми «Поиск чатов» справа,\nчтобы найти людей, группы или каналы',
+                              'Нажми «Поиск», чтобы найти людей,\nгруппы или каналы по @юзернейму',
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                  color: s.subTextColor, fontSize: 13),
+                                color: s.subTextColor,
+                                fontSize: 13.5,
+                              ),
                             ),
                           ],
                         )
                       : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(22, 0, 22, 100),
+                          physics: const AlwaysScrollableScrollPhysics(
+                            parent: BouncingScrollPhysics(),
+                          ),
+                          padding: EdgeInsets.fromLTRB(
+                            18,
+                            2,
+                            18,
+                            bottomInset + 104,
+                          ),
                           itemCount: visibleChats.length,
                           itemBuilder: (_, i) =>
                               _buildPillChatCard(s, visibleChats[i]),
@@ -2207,123 +2472,127 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: s.surfaceColor,
-        shape: StadiumBorder(
-          side: BorderSide(color: s.dividerColor, width: 1.1),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _navigateToChat(chat),
-          onLongPress: () => _showChatLongPressMenu(chat),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(7, 7, 16, 7),
-            child: Row(
-              children: [
-                // Слева круглая аватарка собеседника
-                WostAvatar(
-                  imageUrl: chat.resolvedAvatarUrl,
-                  letter: chat.avatarLetter(s),
-                  size: 48,
-                  gradient: chat.avatarGradient,
-                  showOnline: online,
-                  borderBgColor: s.surfaceColor,
+      child: WostTap(
+        onTap: () => _navigateToChat(chat),
+        onLongPress: () => _showChatLongPressMenu(chat),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(9, 9, 18, 9),
+          decoration: BoxDecoration(
+            color: s.glassFill,
+            borderRadius: BorderRadius.circular(36),
+            border: Border.all(color: s.glassBorder, width: 0.75),
+            boxShadow: s.isLight ? s.cardShadow : null,
+          ),
+          child: Row(
+            children: [
+              WostAvatar(
+                imageUrl: chat.resolvedAvatarUrl,
+                letter: chat.avatarLetter(s),
+                size: 50,
+                gradient: chat.avatarGradient,
+                showOnline: online,
+                borderBgColor: s.surfaceColor,
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Row(
+                      children: [
+                        if (chat.isGroup)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 5),
+                            child: Icon(Icons.group_rounded,
+                                size: 14, color: s.accentColor),
+                          )
+                        else if (chat.isChannel)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 5),
+                            child: Icon(Icons.campaign_rounded,
+                                size: 15, color: s.accentColor),
+                          ),
+                        Expanded(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: s.textColor,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      chat.lastMessage,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: s.subTextColor,
+                        fontSize: 13.5,
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                // По центру: выше имя, ниже сообщение
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Row(
-                        children: [
-                          if (chat.isGroup)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: Icon(Icons.group_rounded,
-                                  size: 14, color: s.subTextColor),
-                            )
-                          else if (chat.isChannel)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: Icon(Icons.campaign_rounded,
-                                  size: 14, color: s.subTextColor),
-                            ),
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: s.textColor,
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    chat.formattedTime,
+                    style: TextStyle(
+                      color: chat.unreadCount > 0
+                          ? s.accentColor
+                          : s.subTextColor,
+                      fontSize: 11.5,
+                      fontWeight: chat.unreadCount > 0
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  if (chat.unreadCount > 0)
+                    Container(
+                      constraints: const BoxConstraints(
+                        minWidth: 22,
+                        minHeight: 22,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        gradient: s.accentGradient,
+                        borderRadius: BorderRadius.circular(11),
+                        boxShadow: [
+                          BoxShadow(
+                            color: s.accentColor.withAlpha(90),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        chat.lastMessage,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: s.subTextColor,
-                          fontSize: 13.5,
+                      child: Text(
+                        '${chat.unreadCount}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                // Справа: сверху время, снизу кружок с количеством непрочитанных
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      chat.formattedTime,
-                      style: TextStyle(
-                        color: s.subTextColor,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    if (chat.unreadCount > 0)
-                      Container(
-                        constraints: const BoxConstraints(
-                          minWidth: 22,
-                          minHeight: 22,
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: s.accentColor,
-                          shape: chat.unreadCount < 100
-                              ? BoxShape.circle
-                              : BoxShape.rectangle,
-                          borderRadius: chat.unreadCount < 100
-                              ? null
-                              : BorderRadius.circular(11),
-                        ),
-                        child: Text(
-                          '${chat.unreadCount}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      )
-                    else
-                      const SizedBox(height: 22),
-                  ],
-                ),
-              ],
-            ),
+                    )
+                  else
+                    const SizedBox(height: 22),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -2335,10 +2604,11 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: s.surfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: Text('Удалить папку «${folder.name}»?',
             style: TextStyle(color: s.textColor)),
         content: Text(
-          'Чаты не удалятся. Если убрать все папки, зона папок исчезнет с экрана — её всегда можно вернуть в Настройках.',
+          'Чаты останутся на месте. Если удалить все папки, зона папок полностью скроется.',
           style: TextStyle(color: s.subTextColor),
         ),
         actions: [
@@ -2359,31 +2629,50 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // СТРАНИЦА КОНТАКТОВ (ЛЕВАЯ КНОПКА ВНИЗУ)
-  Widget _buildContactsPage(WostSettings s) {
+  // ЭКРАН КОНТАКТОВ (ЛЕВАЯ КНОПКА ВНИЗУ)
+  Widget _buildContactsPage(WostSettings s, double bottomInset) {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(22, 0, 22, 12),
+          padding: const EdgeInsets.fromLTRB(22, 0, 22, 16),
           child: Row(
             children: [
               Text(
                 'Контакты',
                 style: TextStyle(
                   color: s.textColor,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
                 ),
               ),
               const Spacer(),
-              FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: s.surfaceColor,
-                  foregroundColor: s.accentColor,
+              WostTap(
+                pressedScale: 0.94,
+                onTap: _openGlobalSearch,
+                child: WostGlass(
+                  height: 40,
+                  borderRadius: 20,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  color: s.glassFill,
+                  borderColor: s.glassBorder,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.person_add_alt_1_rounded,
+                          size: 17, color: s.accentColor),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Добавить',
+                        style: TextStyle(
+                          color: s.textColor,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                onPressed: _openGlobalSearch,
-                icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                label: const Text('Найти'),
               ),
             ],
           ),
@@ -2393,99 +2682,113 @@ class _HomeScreenState extends State<HomeScreen> {
             onRefresh: _loadContacts,
             child: contactProfiles.isEmpty
                 ? ListView(
-                    padding: const EdgeInsets.only(bottom: 100),
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
+                    padding: EdgeInsets.only(bottom: bottomInset + 110),
                     children: [
                       const SizedBox(height: 80),
                       Icon(Icons.people_outline_rounded,
-                          size: 56, color: s.subTextColor),
-                      const SizedBox(height: 12),
+                          size: 54, color: s.subTextColor.withAlpha(150)),
+                      const SizedBox(height: 14),
                       Text(
                         'Контактов пока нет',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: s.textColor,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Нажми «Найти» сверху, чтобы добавить\nдрузей по @юзернейму',
+                        'Нажми «Добавить», чтобы найти друзей\nпо @юзернейму',
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: s.subTextColor, fontSize: 13),
+                        style: TextStyle(color: s.subTextColor, fontSize: 13.5),
                       ),
                     ],
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(22, 0, 22, 100),
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
+                    padding: EdgeInsets.fromLTRB(
+                      18,
+                      2,
+                      18,
+                      bottomInset + 104,
+                    ),
                     itemCount: contactProfiles.length,
                     itemBuilder: (_, i) {
                       final u = contactProfiles[i];
                       final savedName = s.resolveProfileName(u);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 10),
-                        child: Material(
-                          color: s.surfaceColor,
-                          shape: StadiumBorder(
-                            side: BorderSide(color: s.dividerColor, width: 1.1),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            onTap: () => _openOrCreateDirectChat(u),
-                            onLongPress: () => _openRenameContactDialog(u),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(7, 7, 14, 7),
-                              child: Row(
-                                children: [
-                                  WostAvatar(
-                                    imageUrl: u.avatarUrl,
-                                    letter: savedName.characters.first
-                                        .toUpperCase(),
-                                    size: 46,
-                                    gradient: [
-                                      s.accentColor,
-                                      const Color(0xFF6366F1),
+                        child: WostTap(
+                          onTap: () => _openOrCreateDirectChat(u),
+                          onLongPress: () => _openRenameContactDialog(u),
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(9, 9, 14, 9),
+                            decoration: BoxDecoration(
+                              color: s.glassFill,
+                              borderRadius: BorderRadius.circular(36),
+                              border: Border.all(
+                                  color: s.glassBorder, width: 0.75),
+                              boxShadow: s.isLight ? s.cardShadow : null,
+                            ),
+                            child: Row(
+                              children: [
+                                WostAvatar(
+                                  imageUrl: u.avatarUrl,
+                                  letter: savedName.characters.first
+                                      .toUpperCase(),
+                                  size: 46,
+                                  gradient: [s.accentColor, s.accentSecondary],
+                                  showOnline: u.isOnline,
+                                  borderBgColor: s.surfaceColor,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        savedName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: s.textColor,
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '@${u.username} • ${u.statusText}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: s.subTextColor,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
                                     ],
-                                    showOnline: u.isOnline,
-                                    borderBgColor: s.surfaceColor,
                                   ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          savedName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: s.textColor,
-                                            fontSize: 15.5,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '@${u.username} • ${u.statusText}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: s.subTextColor,
-                                            fontSize: 12.5,
-                                          ),
-                                        ),
-                                      ],
+                                ),
+                                WostTap(
+                                  pressedScale: 0.88,
+                                  onTap: () => _openRenameContactDialog(u),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child: Icon(
+                                      Icons.edit_outlined,
+                                      size: 19,
+                                      color: s.subTextColor,
                                     ),
                                   ),
-                                  IconButton(
-                                    icon: Icon(Icons.edit_outlined,
-                                        size: 19, color: s.subTextColor),
-                                    onPressed: () =>
-                                        _openRenameContactDialog(u),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -2588,8 +2891,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         foundUsers = (userRows as List)
             .map((e) => WostProfile.fromMap(e as JsonMap))
             .toList();
-        foundGroups =
-            (groupRows as List).map((e) => e as JsonMap).toList();
+        foundGroups = (groupRows as List).map((e) => e as JsonMap).toList();
         loading = false;
       });
     } catch (_) {
@@ -2604,8 +2906,9 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: s.surfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: Text(
-          isChannel ? 'Создать канал' : 'Создать группу',
+          isChannel ? 'Новый канал' : 'Новая группа',
           style: TextStyle(color: s.textColor),
         ),
         content: TextField(
@@ -2617,7 +2920,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
             filled: true,
             fillColor: s.bgColor,
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(14),
               borderSide: BorderSide.none,
             ),
           ),
@@ -2683,133 +2986,211 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
           }).toList();
 
     return Scaffold(
-      backgroundColor: s.bgColor,
-      appBar: AppBar(
-        backgroundColor: s.appBarColor,
-        title: TextField(
-          controller: _ctrl,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white, fontSize: 16),
-          decoration: const InputDecoration(
-            hintText: 'Поиск людей (@), чатов, каналов...',
-            hintStyle: TextStyle(color: Colors.white70),
-            border: InputBorder.none,
-          ),
-          onChanged: _onChanged,
-        ),
-        actions: [
-          if (_ctrl.text.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.close),
-              onPressed: () {
-                _ctrl.clear();
-                _runSearch('');
-              },
-            ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-        children: [
-          Row(
+      body: WostAmbientBackground(
+        settings: s,
+        child: SafeArea(
+          child: Column(
             children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: s.accentColor,
-                    side: BorderSide(color: s.dividerColor),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16)),
-                  ),
-                  onPressed: () => _createGroupOrChannel(false),
-                  icon: const Icon(Icons.group_add_outlined, size: 18),
-                  label: const Text('Новая группа'),
+              // Верхняя строка поиска-капсула
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                child: Row(
+                  children: [
+                    WostTap(
+                      pressedScale: 0.90,
+                      onTap: () => Navigator.pop(context),
+                      child: WostGlass(
+                        width: 44,
+                        height: 44,
+                        borderRadius: 22,
+                        color: s.glassFill,
+                        borderColor: s.glassBorder,
+                        child: Icon(Icons.arrow_back_ios_new_rounded,
+                            size: 18, color: s.textColor),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: WostGlass(
+                        height: 46,
+                        borderRadius: 23,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        color: s.glassFill,
+                        borderColor: s.glassBorder,
+                        child: Row(
+                          children: [
+                            Icon(Icons.search_rounded,
+                                size: 19, color: s.accentColor),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _ctrl,
+                                autofocus: true,
+                                style:
+                                    TextStyle(color: s.textColor, fontSize: 15),
+                                decoration: InputDecoration(
+                                  hintText: 'Люди (@), чаты, каналы...',
+                                  hintStyle: TextStyle(
+                                      color: s.subTextColor, fontSize: 14.5),
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                ),
+                                onChanged: _onChanged,
+                              ),
+                            ),
+                            if (_ctrl.text.isNotEmpty)
+                              GestureDetector(
+                                onTap: () {
+                                  _ctrl.clear();
+                                  _runSearch('');
+                                },
+                                child: Icon(Icons.close_rounded,
+                                    size: 18, color: s.subTextColor),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 10),
+
               Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: s.accentColor,
-                    side: BorderSide(color: s.dividerColor),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16)),
-                  ),
-                  onPressed: () => _createGroupOrChannel(true),
-                  icon: const Icon(Icons.campaign_outlined, size: 18),
-                  label: const Text('Новый канал'),
+                child: ListView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _quickAction(
+                            s,
+                            Icons.group_add_rounded,
+                            'Новая группа',
+                            () => _createGroupOrChannel(false),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _quickAction(
+                            s,
+                            Icons.campaign_rounded,
+                            'Новый канал',
+                            () => _createGroupOrChannel(true),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (matchingChats.isNotEmpty) ...[
+                      _sectionLabel(s, 'МОИ ЧАТЫ'),
+                      for (final c in matchingChats)
+                        _searchTile(
+                          s,
+                          avatarUrl: c.resolvedAvatarUrl,
+                          letter: c.avatarLetter(s),
+                          gradient: c.avatarGradient,
+                          title: c.resolvedTitle(s),
+                          subtitle: c.lastMessage,
+                          onTap: () => widget.onSelectChat(c),
+                        ),
+                    ],
+                    _sectionLabel(s, 'ЛЮДИ В WOST'),
+                    if (loading)
+                      const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (foundUsers.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Text('Никого не найдено',
+                            style: TextStyle(color: s.subTextColor)),
+                      )
+                    else
+                      for (final u in foundUsers)
+                        _searchTile(
+                          s,
+                          avatarUrl: u.avatarUrl,
+                          letter: u.avatarLetter,
+                          gradient: [s.accentColor, s.accentSecondary],
+                          title: u.id == _myId
+                              ? '${u.displayName} (Вы)'
+                              : s.resolveProfileName(u),
+                          subtitle: '@${u.username} • ${u.statusText}',
+                          onTap: () => widget.onSelectUser(u),
+                        ),
+                    if (!loading && foundGroups.isNotEmpty) ...[
+                      _sectionLabel(s, 'ГРУППЫ И КАНАЛЫ'),
+                      for (final g in foundGroups)
+                        _searchTile(
+                          s,
+                          avatarUrl: g['avatar_url'] as String?,
+                          letter: ((g['title'] ?? 'W').toString().isNotEmpty
+                              ? (g['title'] as String)
+                                  .characters
+                                  .first
+                                  .toUpperCase()
+                              : 'W'),
+                          gradient: const [
+                            Color(0xFF34D399),
+                            Color(0xFF059669),
+                          ],
+                          title: (g['title'] ?? 'Чат') as String,
+                          subtitle: g['is_channel'] == true ? 'Канал' : 'Группа',
+                          onTap: () => widget.onSelectGroupOrChannel(g),
+                        ),
+                    ],
+                  ],
                 ),
               ),
             ],
           ),
-          if (matchingChats.isNotEmpty) ...[
-            _sectionLabel(s, 'МОИ ЧАТЫ'),
-            for (final c in matchingChats)
-              _searchTile(
-                s,
-                avatarUrl: c.resolvedAvatarUrl,
-                letter: c.avatarLetter(s),
-                gradient: c.avatarGradient,
-                title: c.resolvedTitle(s),
-                subtitle: c.lastMessage,
-                onTap: () => widget.onSelectChat(c),
+        ),
+      ),
+    );
+  }
+
+  Widget _quickAction(
+      WostSettings s, IconData icon, String label, VoidCallback onTap) {
+    return WostTap(
+      pressedScale: 0.95,
+      onTap: onTap,
+      child: Container(
+        height: 44,
+        decoration: BoxDecoration(
+          color: s.glassFill,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: s.glassBorder, width: 0.75),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 18, color: s.accentColor),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: TextStyle(
+                color: s.textColor,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
               ),
+            ),
           ],
-          _sectionLabel(s, 'ЛЮДИ В WOST'),
-          if (loading)
-            const Padding(
-              padding: EdgeInsets.all(20),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (foundUsers.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text('Пользователи не найдены',
-                  style: TextStyle(color: s.subTextColor)),
-            )
-          else
-            for (final u in foundUsers)
-              _searchTile(
-                s,
-                avatarUrl: u.avatarUrl,
-                letter: u.avatarLetter,
-                gradient: [s.accentColor, const Color(0xFF6366F1)],
-                title: u.id == _myId
-                    ? '${u.displayName} (Вы)'
-                    : s.resolveProfileName(u),
-                subtitle: '@${u.username} • ${u.statusText}',
-                onTap: () => widget.onSelectUser(u),
-              ),
-          if (!loading && foundGroups.isNotEmpty) ...[
-            _sectionLabel(s, 'ГРУППЫ И КАНАЛЫ'),
-            for (final g in foundGroups)
-              _searchTile(
-                s,
-                avatarUrl: g['avatar_url'] as String?,
-                letter: ((g['title'] ?? 'W').toString().isNotEmpty
-                    ? (g['title'] as String).characters.first.toUpperCase()
-                    : 'W'),
-                gradient: const [Color(0xFF10B981), Color(0xFF059669)],
-                title: (g['title'] ?? 'Чат') as String,
-                subtitle: g['is_channel'] == true ? 'Канал' : 'Группа',
-                onTap: () => widget.onSelectGroupOrChannel(g),
-              ),
-          ],
-        ],
+        ),
       ),
     );
   }
 
   Widget _sectionLabel(WostSettings s, String text) {
     return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 8, left: 4),
+      padding: const EdgeInsets.only(top: 18, bottom: 9, left: 6),
       child: Text(
         text,
         style: TextStyle(
-          color: s.accentColor,
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 0.8,
+          color: s.subTextColor,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.0,
         ),
       ),
     );
@@ -2825,50 +3206,50 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     required VoidCallback onTap,
   }) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: s.surfaceColor,
-        shape: StadiumBorder(side: BorderSide(color: s.dividerColor)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(7, 7, 16, 7),
-            child: Row(
-              children: [
-                WostAvatar(
-                  imageUrl: avatarUrl,
-                  letter: letter,
-                  size: 44,
-                  gradient: gradient,
-                  borderBgColor: s.surfaceColor,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: s.textColor,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
+      padding: const EdgeInsets.only(bottom: 9),
+      child: WostTap(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
+          decoration: BoxDecoration(
+            color: s.glassFill,
+            borderRadius: BorderRadius.circular(32),
+            border: Border.all(color: s.glassBorder, width: 0.75),
+          ),
+          child: Row(
+            children: [
+              WostAvatar(
+                imageUrl: avatarUrl,
+                letter: letter,
+                size: 44,
+                gradient: gradient,
+                borderBgColor: s.surfaceColor,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: s.textColor,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
                       ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: s.subTextColor, fontSize: 12.5),
-                      ),
-                    ],
-                  ),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: s.subTextColor, fontSize: 12.5),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -2877,7 +3258,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
 }
 
 // ==========================================
-// ПРОФИЛЬ ПОЛЬЗОВАТЕЛЯ (С ЗАГРУЗКОЙ АВАТАРКИ)
+// ПРОФИЛЬ ПОЛЬЗОВАТЕЛЯ
 // ==========================================
 
 class ProfileScreen extends StatefulWidget {
@@ -2982,6 +3363,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           backgroundColor: s.surfaceColor,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: Text('Изменить профиль', style: TextStyle(color: s.textColor)),
           content: SingleChildScrollView(
             child: Column(
@@ -3076,7 +3459,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         filled: true,
         fillColor: s.bgColor,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide.none,
         ),
       ),
@@ -3089,10 +3472,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final p = currentProfile;
 
     return Scaffold(
-      backgroundColor: s.bgColor,
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: s.appBarColor,
-        title: const Text('Мой профиль'),
+        title: const Text('Профиль'),
         actions: [
           IconButton(
             icon: const Icon(Icons.edit_rounded),
@@ -3100,124 +3482,160 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Center(
-            child: GestureDetector(
-              onTap: uploadingAvatar ? null : _pickAndUploadAvatar,
-              child: Stack(
-                children: [
-                  WostAvatar(
-                    imageUrl: p?.avatarUrl,
-                    letter: p?.avatarLetter ?? 'W',
-                    size: 112,
-                    gradient: [s.accentColor, const Color(0xFF6366F1)],
-                    borderBgColor: s.bgColor,
-                  ),
-                  Positioned(
-                    right: 2,
-                    bottom: 2,
-                    child: Container(
-                      width: 36,
-                      height: 36,
+      body: WostAmbientBackground(
+        settings: s,
+        child: ListView(
+          physics: const BouncingScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            MediaQuery.of(context).padding.top + 66,
+            20,
+            32,
+          ),
+          children: [
+            Center(
+              child: WostTap(
+                pressedScale: 0.94,
+                onTap: uploadingAvatar ? null : _pickAndUploadAvatar,
+                child: Stack(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(3.5),
                       decoration: BoxDecoration(
-                        color: s.accentColor,
                         shape: BoxShape.circle,
-                        border: Border.all(color: s.bgColor, width: 2.5),
+                        gradient: s.accentGradient,
+                        boxShadow: [
+                          BoxShadow(
+                            color: s.accentColor.withAlpha(90),
+                            blurRadius: 24,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
                       ),
-                      child: uploadingAvatar
-                          ? const Padding(
-                              padding: EdgeInsets.all(8),
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.camera_alt_rounded,
-                              color: Colors.white, size: 18),
+                      child: WostAvatar(
+                        imageUrl: p?.avatarUrl,
+                        letter: p?.avatarLetter ?? 'W',
+                        size: 108,
+                        gradient: [s.accentColor, s.accentSecondary],
+                        borderBgColor: s.bgColor,
+                      ),
                     ),
+                    Positioned(
+                      right: 2,
+                      bottom: 2,
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          gradient: s.accentGradient,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: s.bgColor, width: 2.5),
+                        ),
+                        child: uploadingAvatar
+                            ? const Padding(
+                                padding: EdgeInsets.all(8),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.camera_alt_rounded,
+                                color: Colors.white, size: 17),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              p?.displayName ?? 'Профиль',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: s.textColor,
+                fontSize: 24,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.4,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              p != null ? '@${p.username}' : '',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: s.accentColor,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 24),
+            WostGlass(
+              borderRadius: 24,
+              color: s.glassFill,
+              borderColor: s.glassBorder,
+              shadows: s.isLight ? s.cardShadow : null,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: Icon(Icons.mail_outline_rounded,
+                        color: s.accentColor),
+                    title: Text(p?.email ?? '',
+                        style: TextStyle(color: s.textColor, fontSize: 15)),
+                    subtitle: Text('Почта',
+                        style: TextStyle(color: s.subTextColor, fontSize: 12)),
+                  ),
+                  Divider(height: 1, indent: 56, color: s.dividerColor),
+                  ListTile(
+                    leading:
+                        Icon(Icons.info_outline_rounded, color: s.accentColor),
+                    title: Text(
+                      (p?.bio.isNotEmpty ?? false) ? p!.bio : 'Не указано',
+                      style: TextStyle(color: s.textColor, fontSize: 15),
+                    ),
+                    subtitle: Text('О себе',
+                        style: TextStyle(color: s.subTextColor, fontSize: 12)),
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            p?.displayName ?? 'Профиль',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: s.textColor,
-              fontSize: 22,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Нажми на фото, чтобы поменять аватарку',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: s.subTextColor, fontSize: 12.5),
-          ),
-          const SizedBox(height: 22),
-          Container(
-            decoration: BoxDecoration(
-              color: s.surfaceColor,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: Icon(Icons.alternate_email_rounded,
-                      color: s.accentColor),
-                  title: Text(
-                    p != null ? '@${p.username}' : '',
-                    style: TextStyle(
-                        color: s.textColor, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text('Юзернейм',
-                      style: TextStyle(color: s.subTextColor)),
-                ),
-                Divider(height: 1, color: s.dividerColor),
-                ListTile(
-                  leading: Icon(Icons.email_outlined, color: s.accentColor),
-                  title: Text(p?.email ?? '',
-                      style: TextStyle(color: s.textColor)),
-                  subtitle:
-                      Text('Почта', style: TextStyle(color: s.subTextColor)),
-                ),
-                Divider(height: 1, color: s.dividerColor),
-                ListTile(
-                  leading:
-                      Icon(Icons.info_outline_rounded, color: s.accentColor),
-                  title: Text(
-                    (p?.bio.isNotEmpty ?? false) ? p!.bio : 'Не указано',
-                    style: TextStyle(color: s.textColor),
-                  ),
-                  subtitle:
-                      Text('О себе', style: TextStyle(color: s.subTextColor)),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            height: 50,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: s.accentColor,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-              ),
-              onPressed: () {
+            const SizedBox(height: 16),
+            WostTap(
+              onTap: () {
                 Navigator.pop(context);
                 widget.onOpenSaved();
               },
-              icon: const Icon(Icons.bookmark_rounded),
-              label: const Text('Открыть Избранное'),
+              child: Container(
+                height: 52,
+                decoration: BoxDecoration(
+                  gradient: s.accentGradient,
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: [
+                    BoxShadow(
+                      color: s.accentColor.withAlpha(80),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.bookmark_rounded, color: Colors.white, size: 20),
+                    SizedBox(width: 8),
+                    Text(
+                      'Открыть Избранное',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -3253,6 +3671,8 @@ class _ManageFoldersScreenState extends State<ManageFoldersScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           backgroundColor: s.surfaceColor,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: Text('Новая папка', style: TextStyle(color: s.textColor)),
           content: SizedBox(
             width: double.maxFinite,
@@ -3265,12 +3685,12 @@ class _ManageFoldersScreenState extends State<ManageFoldersScreen> {
                     controller: nameCtrl,
                     style: TextStyle(color: s.textColor),
                     decoration: InputDecoration(
-                      hintText: 'Название папки (например, Друзья)',
+                      hintText: 'Название (например, Друзья)',
                       hintStyle: TextStyle(color: s.subTextColor),
                       filled: true,
                       fillColor: s.bgColor,
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(14),
                         borderSide: BorderSide.none,
                       ),
                     ),
@@ -3387,61 +3807,73 @@ class _ManageFoldersScreenState extends State<ManageFoldersScreen> {
       builder: (context, _) {
         final s = widget.settings;
         return Scaffold(
-          backgroundColor: s.bgColor,
-          appBar: AppBar(
-            backgroundColor: s.appBarColor,
-            title: const Text('Папки с чатами'),
-          ),
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(title: const Text('Папки с чатами')),
           floatingActionButton: FloatingActionButton.extended(
             backgroundColor: s.accentColor,
             foregroundColor: Colors.white,
             onPressed: _createFolderDialog,
             icon: const Icon(Icons.add_rounded),
-            label: const Text('Добавить папку'),
+            label: const Text('Добавить'),
           ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: s.surfaceColor,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Text(
-                  s.folders.isEmpty
-                      ? 'Все папки удалены — зона папок скрыта с главного экрана. Нажми «Добавить папку», чтобы вернуть её.'
-                      : 'Добавляй сколько угодно папок. Если удалить все — зона папок полностью исчезнет с главного экрана.',
-                  style: TextStyle(color: s.subTextColor, fontSize: 13),
-                ),
+          body: WostAmbientBackground(
+            settings: s,
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                MediaQuery.of(context).padding.top + 66,
+                18,
+                100,
               ),
-              const SizedBox(height: 14),
-              for (final f in s.folders)
-                Card(
-                  color: s.surfaceColor,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16)),
-                  child: ListTile(
-                    leading: Icon(Icons.folder_rounded, color: s.accentColor),
-                    title: Text(
-                      f.name,
-                      style: TextStyle(
-                          color: s.textColor, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      f.kind == WostFolderKind.custom
-                          ? '${_kindLabel(f.kind)} (${f.chatIds.length})'
-                          : _kindLabel(f.kind),
-                      style: TextStyle(color: s.subTextColor, fontSize: 12.5),
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded,
-                          color: Colors.redAccent),
-                      onPressed: () => s.removeFolder(f.id),
-                    ),
+              children: [
+                WostGlass(
+                  borderRadius: 20,
+                  padding: const EdgeInsets.all(14),
+                  color: s.glassFill,
+                  borderColor: s.glassBorder,
+                  child: Text(
+                    s.folders.isEmpty
+                        ? 'Все папки убраны — зона папок скрыта с главного экрана. Нажми «Добавить», чтобы вернуть её.'
+                        : 'Создавай сколько угодно папок. Если удалить все — зона папок полностью исчезнет с главного экрана.',
+                    style: TextStyle(color: s.subTextColor, fontSize: 13),
                   ),
                 ),
-            ],
+                const SizedBox(height: 14),
+                for (final f in s.folders)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: s.glassFill,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: s.glassBorder, width: 0.75),
+                      ),
+                      child: ListTile(
+                        leading:
+                            Icon(Icons.folder_rounded, color: s.accentColor),
+                        title: Text(
+                          f.name,
+                          style: TextStyle(
+                              color: s.textColor, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          f.kind == WostFolderKind.custom
+                              ? '${_kindLabel(f.kind)} (${f.chatIds.length})'
+                              : _kindLabel(f.kind),
+                          style:
+                              TextStyle(color: s.subTextColor, fontSize: 12.5),
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              color: Colors.redAccent),
+                          onPressed: () => s.removeFolder(f.id),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -3450,7 +3882,7 @@ class _ManageFoldersScreenState extends State<ManageFoldersScreen> {
 }
 
 // ==========================================
-// ЭКРАН ЖИВОГО ЧАТА (REALTIME)
+// ЭКРАН ЖИВОГО ЧАТА (ПАРЯЩЕЕ СТЕКЛО + ГРАДИЕНТЫ)
 // ==========================================
 
 class ChatScreen extends StatefulWidget {
@@ -3574,8 +4006,8 @@ class _ChatScreenState extends State<ChatScreen> {
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
           _scrollCtrl.position.maxScrollExtent + 120,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
         );
       }
     });
@@ -3585,6 +4017,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final s = widget.settings;
     final chat = widget.chat;
+    final topInset = MediaQuery.of(context).padding.top;
 
     final subtitle = chat.isSaved
         ? 'облачное хранилище'
@@ -3595,218 +4028,304 @@ class _ChatScreenState extends State<ChatScreen> {
                 : (chat.otherUser?.statusText ?? 'в сети');
 
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: s.appBarColor,
-        titleSpacing: 0,
-        title: Row(
-          children: [
-            WostAvatar(
-              imageUrl: chat.resolvedAvatarUrl,
-              letter: chat.avatarLetter(s),
-              size: 40,
-              gradient: chat.avatarGradient,
-              borderBgColor: s.appBarColor,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    chat.resolvedTitle(s),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w600),
-                  ),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
       body: Container(
         decoration: s.getChatBackgroundDecoration(),
-        child: Column(
+        child: Stack(
           children: [
-            Expanded(
-              child: StreamBuilder<JsonList>(
-                stream: _messagesStream,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting &&
-                      !snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  final raw = snapshot.data ?? [];
-                  final messages = raw.map(WostMessage.fromMap).toList();
-                  final msgById = {for (final m in messages) m.id: m};
+            Column(
+              children: [
+                // Сообщения
+                Expanded(
+                  child: StreamBuilder<JsonList>(
+                    stream: _messagesStream,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting &&
+                          !snapshot.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final raw = snapshot.data ?? [];
+                      final messages = raw.map(WostMessage.fromMap).toList();
+                      final msgById = {for (final m in messages) m.id: m};
 
-                  if (messages.any((m) => m.senderId != _myId && !m.isRead)) {
-                    _markAllRead();
-                  }
+                      if (messages
+                          .any((m) => m.senderId != _myId && !m.isRead)) {
+                        _markAllRead();
+                      }
 
-                  if (messages.isEmpty) {
-                    return Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: s.surfaceColor.withAlpha(200),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Text(
-                          'Сообщений пока нет — напиши первым!',
-                          style: TextStyle(color: s.textColor),
-                        ),
-                      ),
-                    );
-                  }
-
-                  return ListView.builder(
-                    controller: _scrollCtrl,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 12),
-                    itemCount: messages.length,
-                    itemBuilder: (_, i) {
-                      final msg = messages[i];
-                      final replied = msg.replyToId != null
-                          ? msgById[msg.replyToId!]
-                          : null;
-                      return _bubble(s, msg, replied);
-                    },
-                  );
-                },
-              ),
-            ),
-            if (replyingTo != null || editingMessage != null)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                color: s.surfaceColor,
-                child: Row(
-                  children: [
-                    Icon(
-                      editingMessage != null
-                          ? Icons.edit_rounded
-                          : Icons.reply_rounded,
-                      color: s.accentColor,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            editingMessage != null
-                                ? 'Редактирование'
-                                : 'Ответ на сообщение',
-                            style: TextStyle(
-                              color: s.accentColor,
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
+                      if (messages.isEmpty) {
+                        return Center(
+                          child: WostGlass(
+                            borderRadius: 20,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 18, vertical: 12),
+                            color: s.glassStrongFill,
+                            borderColor: s.glassBorder,
+                            child: Text(
+                              'Сообщений пока нет — напиши первым!',
+                              style: TextStyle(color: s.textColor),
                             ),
                           ),
-                          Text(
-                            (editingMessage ?? replyingTo)!.content,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: s.textColor, fontSize: 13),
+                        );
+                      }
+
+                      return ListView.builder(
+                        controller: _scrollCtrl,
+                        physics: const BouncingScrollPhysics(),
+                        padding: EdgeInsets.fromLTRB(
+                          12,
+                          topInset + 76,
+                          12,
+                          14,
+                        ),
+                        itemCount: messages.length,
+                        itemBuilder: (_, i) {
+                          final msg = messages[i];
+                          final replied = msg.replyToId != null
+                              ? msgById[msg.replyToId!]
+                              : null;
+                          return _bubble(s, msg, replied);
+                        },
+                      );
+                    },
+                  ),
+                ),
+
+                // Плашка ответа / редактирования
+                if (replyingTo != null || editingMessage != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                    child: WostGlass(
+                      borderRadius: 18,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 8),
+                      color: s.glassStrongFill,
+                      borderColor: s.glassBorder,
+                      child: Row(
+                        children: [
+                          Icon(
+                            editingMessage != null
+                                ? Icons.edit_rounded
+                                : Icons.reply_rounded,
+                            color: s.accentColor,
+                            size: 19,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  editingMessage != null
+                                      ? 'Редактирование'
+                                      : 'Ответ',
+                                  style: TextStyle(
+                                    color: s.accentColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  (editingMessage ?? replyingTo)!.content,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      color: s.textColor, fontSize: 13),
+                                ),
+                              ],
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                replyingTo = null;
+                                editingMessage = null;
+                                _inputCtrl.clear();
+                              });
+                            },
+                            child: Icon(Icons.close_rounded,
+                                size: 18, color: s.subTextColor),
                           ),
                         ],
                       ),
                     ),
-                    IconButton(
-                      icon: Icon(Icons.close, size: 18, color: s.subTextColor),
-                      onPressed: () {
-                        setState(() {
-                          replyingTo = null;
-                          editingMessage = null;
-                          _inputCtrl.clear();
-                        });
-                      },
+                  ),
+
+                // Парящее поле ввода-капсула
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: WostGlass(
+                            borderRadius: 26,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            color: s.glassStrongFill,
+                            borderColor: s.glassBorder,
+                            shadows: s.cardShadow,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                IconButton(
+                                  icon: Icon(
+                                    showEmojiPanel
+                                        ? Icons.keyboard_rounded
+                                        : Icons.sentiment_satisfied_alt_rounded,
+                                    color: s.subTextColor,
+                                    size: 22,
+                                  ),
+                                  onPressed: () => setState(
+                                      () => showEmojiPanel = !showEmojiPanel),
+                                ),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _inputCtrl,
+                                    style: TextStyle(
+                                        color: s.textColor,
+                                        fontSize: s.fontSize),
+                                    minLines: 1,
+                                    maxLines: 5,
+                                    decoration: InputDecoration(
+                                      hintText: 'Сообщение...',
+                                      hintStyle:
+                                          TextStyle(color: s.subTextColor),
+                                      border: InputBorder.none,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                              horizontal: 4, vertical: 12),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        WostTap(
+                          pressedScale: 0.90,
+                          onTap: _sendOrEdit,
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              gradient: s.accentGradient,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: s.accentColor.withAlpha(105),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: Icon(
+                              editingMessage != null
+                                  ? Icons.check_rounded
+                                  : Icons.arrow_upward_rounded,
+                              color: Colors.white,
+                              size: 23,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            Container(
-              color: s.bgColor,
-              padding: const EdgeInsets.fromLTRB(6, 6, 8, 8),
-              child: SafeArea(
-                top: false,
+
+                if (showEmojiPanel)
+                  Container(
+                    height: 210,
+                    color: s.surfaceColor,
+                    padding: const EdgeInsets.all(8),
+                    child: GridView.builder(
+                      physics: const BouncingScrollPhysics(),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 8,
+                      ),
+                      itemCount: _emojis.length,
+                      itemBuilder: (_, i) => GestureDetector(
+                        onTap: () => _inputCtrl.text += _emojis[i],
+                        child: Center(
+                          child: Text(_emojis[i],
+                              style: const TextStyle(fontSize: 25)),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+
+            // Парящая стеклянная шапка чата
+            Positioned(
+              left: 12,
+              right: 12,
+              top: topInset + 8,
+              child: WostGlass(
+                height: 58,
+                borderRadius: 29,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                color: s.glassStrongFill,
+                borderColor: s.glassBorder,
+                shadows: s.cardShadow,
                 child: Row(
                   children: [
-                    IconButton(
-                      icon: Icon(
-                        showEmojiPanel
-                            ? Icons.keyboard_rounded
-                            : Icons.emoji_emotions_outlined,
-                        color: s.subTextColor,
+                    WostTap(
+                      pressedScale: 0.88,
+                      onTap: () => Navigator.pop(context),
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Icon(Icons.arrow_back_ios_new_rounded,
+                            size: 18, color: s.textColor),
                       ),
-                      onPressed: () =>
-                          setState(() => showEmojiPanel = !showEmojiPanel),
                     ),
+                    WostAvatar(
+                      imageUrl: chat.resolvedAvatarUrl,
+                      letter: chat.avatarLetter(s),
+                      size: 40,
+                      gradient: chat.avatarGradient,
+                      showOnline: chat.otherUser?.isOnline ?? false,
+                      borderBgColor: s.surfaceColor,
+                    ),
+                    const SizedBox(width: 11),
                     Expanded(
-                      child: TextField(
-                        controller: _inputCtrl,
-                        style:
-                            TextStyle(color: s.textColor, fontSize: s.fontSize),
-                        minLines: 1,
-                        maxLines: 5,
-                        decoration: InputDecoration(
-                          hintText: 'Сообщение...',
-                          hintStyle: TextStyle(color: s.subTextColor),
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 8),
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: _sendOrEdit,
-                      child: Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: s.accentColor,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          editingMessage != null
-                              ? Icons.check_rounded
-                              : Icons.send_rounded,
-                          color: Colors.white,
-                          size: 20,
-                        ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            chat.resolvedTitle(s),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: s.textColor,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: (chat.otherUser?.isOnline ?? false)
+                                  ? const Color(0xFF22C55E)
+                                  : s.subTextColor,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-            if (showEmojiPanel)
-              Container(
-                height: 210,
-                color: s.surfaceColor,
-                padding: const EdgeInsets.all(8),
-                child: GridView.builder(
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 8,
-                  ),
-                  itemCount: _emojis.length,
-                  itemBuilder: (_, i) => GestureDetector(
-                    onTap: () => _inputCtrl.text += _emojis[i],
-                    child: Center(
-                      child: Text(_emojis[i],
-                          style: const TextStyle(fontSize: 25)),
-                    ),
-                  ),
-                ),
-              ),
           ],
         ),
       ),
@@ -3817,71 +4336,77 @@ class _ChatScreenState extends State<ChatScreen> {
     final isMe = msg.senderId == _myId;
     final r = s.bubbleRadius;
     final sender = _membersMap[msg.senderId];
-    final senderName =
-        sender != null ? s.resolveProfileName(sender) : null;
+    final senderName = sender != null ? s.resolveProfileName(sender) : null;
 
     return GestureDetector(
       onLongPress: () {
+        HapticFeedback.mediumImpact();
         showModalBottomSheet(
           context: context,
           backgroundColor: s.surfaceColor,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
           builder: (ctx) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: Icon(Icons.reply_rounded, color: s.textColor),
-                  title:
-                      Text('Ответить', style: TextStyle(color: s.textColor)),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    setState(() {
-                      editingMessage = null;
-                      replyingTo = msg;
-                    });
-                  },
-                ),
-                ListTile(
-                  leading: Icon(Icons.copy_rounded, color: s.textColor),
-                  title: Text('Скопировать',
-                      style: TextStyle(color: s.textColor)),
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: msg.content));
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Скопировано')),
-                    );
-                  },
-                ),
-                if (isMe)
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   ListTile(
-                    leading: Icon(Icons.edit_rounded, color: s.textColor),
-                    title: Text('Изменить',
-                        style: TextStyle(color: s.textColor)),
+                    leading: Icon(Icons.reply_rounded, color: s.textColor),
+                    title:
+                        Text('Ответить', style: TextStyle(color: s.textColor)),
                     onTap: () {
                       Navigator.pop(ctx);
                       setState(() {
-                        replyingTo = null;
-                        editingMessage = msg;
-                        _inputCtrl.text = msg.content;
+                        editingMessage = null;
+                        replyingTo = msg;
                       });
                     },
                   ),
-                if (isMe)
                   ListTile(
-                    leading: const Icon(Icons.delete_outline_rounded,
-                        color: Colors.redAccent),
-                    title: const Text('Удалить у всех',
-                        style: TextStyle(color: Colors.redAccent)),
-                    onTap: () async {
+                    leading: Icon(Icons.copy_rounded, color: s.textColor),
+                    title: Text('Скопировать',
+                        style: TextStyle(color: s.textColor)),
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: msg.content));
                       Navigator.pop(ctx);
-                      await supabase
-                          .from('messages')
-                          .delete()
-                          .eq('id', msg.id);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Скопировано')),
+                      );
                     },
                   ),
-              ],
+                  if (isMe)
+                    ListTile(
+                      leading: Icon(Icons.edit_rounded, color: s.textColor),
+                      title: Text('Изменить',
+                          style: TextStyle(color: s.textColor)),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        setState(() {
+                          replyingTo = null;
+                          editingMessage = msg;
+                          _inputCtrl.text = msg.content;
+                        });
+                      },
+                    ),
+                  if (isMe)
+                    ListTile(
+                      leading: const Icon(Icons.delete_outline_rounded,
+                          color: Colors.redAccent),
+                      title: const Text('Удалить у всех',
+                          style: TextStyle(color: Colors.redAccent)),
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await supabase
+                            .from('messages')
+                            .delete()
+                            .eq('id', msg.id);
+                      },
+                    ),
+                ],
+              ),
             ),
           ),
         );
@@ -3892,16 +4417,29 @@ class _ChatScreenState extends State<ChatScreen> {
           constraints: BoxConstraints(
             maxWidth: MediaQuery.of(context).size.width * 0.78,
           ),
-          margin: const EdgeInsets.symmetric(vertical: 3),
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          margin: const EdgeInsets.symmetric(vertical: 3.5),
+          padding: const EdgeInsets.fromLTRB(14, 9, 13, 7),
           decoration: BoxDecoration(
-            color: isMe ? s.accentColor : s.incomingBubbleColor,
+            gradient: isMe ? s.accentGradient : null,
+            color: isMe ? null : s.incomingBubbleColor,
+            border: isMe
+                ? null
+                : Border.all(color: s.glassBorder, width: 0.7),
             borderRadius: BorderRadius.only(
               topLeft: Radius.circular(r),
               topRight: Radius.circular(r),
-              bottomLeft: Radius.circular(isMe ? r : 4),
-              bottomRight: Radius.circular(isMe ? 4 : r),
+              bottomLeft: Radius.circular(isMe ? r : 6),
+              bottomRight: Radius.circular(isMe ? 6 : r),
             ),
+            boxShadow: [
+              BoxShadow(
+                color: isMe
+                    ? s.accentColor.withAlpha(40)
+                    : Colors.black.withAlpha(s.isLight ? 14 : 35),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -3914,7 +4452,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     style: TextStyle(
                       color: s.accentColor,
                       fontSize: 12,
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
@@ -3945,7 +4483,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 style: TextStyle(
                   color: isMe ? Colors.white : s.textColor,
                   fontSize: s.fontSize,
-                  height: 1.3,
+                  height: 1.32,
                 ),
               ),
               const SizedBox(height: 3),
@@ -3956,7 +4494,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     msg.timeText,
                     style: TextStyle(
                       color: isMe ? Colors.white70 : s.subTextColor,
-                      fontSize: 11,
+                      fontSize: 10.5,
                     ),
                   ),
                   if (isMe) ...[
@@ -4004,99 +4542,127 @@ class SettingsScreen extends StatelessWidget {
       builder: (context, _) {
         final s = settings;
         return Scaffold(
-          backgroundColor: s.bgColor,
-          appBar: AppBar(
-            backgroundColor: s.appBarColor,
-            title: const Text('Настройки'),
-          ),
-          body: ListView(
-            children: [
-              const SizedBox(height: 8),
-              _section(s, 'ОСНОВНЫЕ'),
-              _tile(
-                s,
-                Icons.folder_rounded,
-                const Color(0xFF0EA5E9),
-                'Папки с чатами',
-                s.folders.isEmpty
-                    ? 'Скрыты (0 папок)'
-                    : 'Активно папок: ${s.folders.length}',
-                () => Navigator.push(
-                  context,
-                  WostPageRoute(
-                    page: ManageFoldersScreen(
-                      settings: s,
-                      allChats: allChats,
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(title: const Text('Настройки')),
+          body: WostAmbientBackground(
+            settings: s,
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                MediaQuery.of(context).padding.top + 66,
+                18,
+                32,
+              ),
+              children: [
+                _section(s, 'ОСНОВНЫЕ'),
+                WostGlass(
+                  borderRadius: 24,
+                  color: s.glassFill,
+                  borderColor: s.glassBorder,
+                  shadows: s.isLight ? s.cardShadow : null,
+                  child: Column(
+                    children: [
+                      _tile(
+                        s,
+                        Icons.folder_rounded,
+                        const Color(0xFF0EA5E9),
+                        'Папки с чатами',
+                        s.folders.isEmpty
+                            ? 'Скрыты'
+                            : 'Активно папок: ${s.folders.length}',
+                        () => Navigator.push(
+                          context,
+                          WostPageRoute(
+                            page: ManageFoldersScreen(
+                              settings: s,
+                              allChats: allChats,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Divider(height: 1, indent: 64, color: s.dividerColor),
+                      _tile(
+                        s,
+                        Icons.palette_rounded,
+                        const Color(0xFF8B5CF6),
+                        'Оформление',
+                        'Темы, акценты, обои и шрифт',
+                        () => Navigator.push(
+                          context,
+                          WostPageRoute(page: AppearanceScreen(settings: s)),
+                        ),
+                      ),
+                      Divider(height: 1, indent: 64, color: s.dividerColor),
+                      _tile(
+                        s,
+                        Icons.notifications_rounded,
+                        const Color(0xFFEF4444),
+                        'Уведомления и звуки',
+                        s.notificationsEnabled ? 'Включены' : 'Выключены',
+                        () => Navigator.push(
+                          context,
+                          WostPageRoute(
+                              page: NotificationsScreen(settings: s)),
+                        ),
+                      ),
+                      Divider(height: 1, indent: 64, color: s.dividerColor),
+                      _tile(
+                        s,
+                        Icons.lock_rounded,
+                        const Color(0xFF10B981),
+                        'Конфиденциальность',
+                        s.passcode != null
+                            ? 'Код-пароль активен'
+                            : 'Приватность и защита',
+                        () => Navigator.push(
+                          context,
+                          WostPageRoute(page: PrivacyScreen(settings: s)),
+                        ),
+                      ),
+                      Divider(height: 1, indent: 64, color: s.dividerColor),
+                      _tile(
+                        s,
+                        Icons.storage_rounded,
+                        const Color(0xFF3B82F6),
+                        'Данные и память',
+                        'Кэш: ${s.cacheSizeMb} МБ',
+                        () => Navigator.push(
+                          context,
+                          WostPageRoute(page: DataStorageScreen(settings: s)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                _section(s, 'АККАУНТ'),
+                WostTap(
+                  onTap: () async {
+                    await supabase.auth.signOut();
+                    if (context.mounted) {
+                      Navigator.of(context).popUntil((route) => route.isFirst);
+                    }
+                  },
+                  child: WostGlass(
+                    borderRadius: 22,
+                    color: Colors.redAccent.withAlpha(24),
+                    borderColor: Colors.redAccent.withAlpha(65),
+                    child: const ListTile(
+                      leading:
+                          Icon(Icons.logout_rounded, color: Colors.redAccent),
+                      title: Text(
+                        'Выйти из аккаунта',
+                        style: TextStyle(
+                          color: Colors.redAccent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              _tile(
-                s,
-                Icons.palette_rounded,
-                const Color(0xFF8B5CF6),
-                'Оформление',
-                'Темы, цвета акцентов, обои и шрифт',
-                () => Navigator.push(
-                  context,
-                  WostPageRoute(page: AppearanceScreen(settings: s)),
-                ),
-              ),
-              _tile(
-                s,
-                Icons.notifications_rounded,
-                const Color(0xFFEF4444),
-                'Уведомления и звуки',
-                s.notificationsEnabled ? 'Включены' : 'Выключены',
-                () => Navigator.push(
-                  context,
-                  WostPageRoute(page: NotificationsScreen(settings: s)),
-                ),
-              ),
-              _tile(
-                s,
-                Icons.lock_rounded,
-                const Color(0xFF10B981),
-                'Конфиденциальность',
-                s.passcode != null
-                    ? 'Код-пароль активен'
-                    : 'Приватность и безопасность',
-                () => Navigator.push(
-                  context,
-                  WostPageRoute(page: PrivacyScreen(settings: s)),
-                ),
-              ),
-              _tile(
-                s,
-                Icons.storage_rounded,
-                const Color(0xFF3B82F6),
-                'Данные и память',
-                'Кэш: ${s.cacheSizeMb} МБ',
-                () => Navigator.push(
-                  context,
-                  WostPageRoute(page: DataStorageScreen(settings: s)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _section(s, 'АККАУНТ'),
-              ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0x33EF4444),
-                  child: Icon(Icons.logout_rounded, color: Colors.redAccent),
-                ),
-                title: const Text(
-                  'Выйти из аккаунта',
-                  style: TextStyle(
-                      color: Colors.redAccent, fontWeight: FontWeight.w600),
-                ),
-                onTap: () async {
-                  await supabase.auth.signOut();
-                  if (context.mounted) {
-                    Navigator.of(context).popUntil((route) => route.isFirst);
-                  }
-                },
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -4105,14 +4671,14 @@ class SettingsScreen extends StatelessWidget {
 
   Widget _section(WostSettings s, String text) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      padding: const EdgeInsets.only(left: 8, bottom: 8),
       child: Text(
         text,
         style: TextStyle(
-          color: s.accentColor,
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 0.8,
+          color: s.subTextColor,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.0,
         ),
       ),
     );
@@ -4128,25 +4694,28 @@ class SettingsScreen extends StatelessWidget {
   ) {
     return ListTile(
       leading: Container(
-        width: 38,
-        height: 38,
+        width: 36,
+        height: 36,
         decoration: BoxDecoration(
           color: bg,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(11),
         ),
-        child: Icon(icon, color: Colors.white, size: 21),
+        child: Icon(icon, color: Colors.white, size: 19),
       ),
       title: Text(title,
-          style: TextStyle(color: s.textColor, fontWeight: FontWeight.w500)),
-      subtitle: Text(subtitle, style: TextStyle(color: s.subTextColor)),
-      trailing: Icon(Icons.chevron_right_rounded, color: s.subTextColor),
+          style: TextStyle(
+              color: s.textColor, fontWeight: FontWeight.w600, fontSize: 15)),
+      subtitle: Text(subtitle,
+          style: TextStyle(color: s.subTextColor, fontSize: 12.5)),
+      trailing:
+          Icon(Icons.chevron_right_rounded, color: s.subTextColor, size: 20),
       onTap: onTap,
     );
   }
 }
 
 // ==========================================
-// ЭКРАН БЛОКИРОВКИ, ОФОРМЛЕНИЕ, УВЕДОМЛЕНИЯ, ПРИВАТНОСТЬ, ДАННЫЕ
+// ОФОРМЛЕНИЕ, БЛОКИРОВКА, УВЕДОМЛЕНИЯ, ПРИВАТНОСТЬ, ДАННЫЕ
 // ==========================================
 
 class PasscodeLockScreen extends StatefulWidget {
@@ -4179,90 +4748,97 @@ class _PasscodeLockScreenState extends State<PasscodeLockScreen> {
   Widget build(BuildContext context) {
     final s = widget.settings;
     return Scaffold(
-      backgroundColor: s.bgColor,
-      body: SafeArea(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.lock_rounded, size: 48, color: s.accentColor),
-            const SizedBox(height: 16),
-            Text(
-              'Код-пароль Wost',
-              style: TextStyle(
-                color: s.textColor,
-                fontSize: 20,
-                fontWeight: FontWeight.w600,
+      body: WostAmbientBackground(
+        settings: s,
+        child: SafeArea(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.lock_rounded, size: 46, color: s.accentColor),
+              const SizedBox(height: 16),
+              Text(
+                'Код-пароль Wost',
+                style: TextStyle(
+                  color: s.textColor,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-            const SizedBox(height: 24),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(4, (i) {
-                return Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 10),
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: i < entered.length
-                        ? s.accentColor
-                        : s.subTextColor.withAlpha(60),
-                  ),
-                );
-              }),
-            ),
-            if (error) ...[
-              const SizedBox(height: 12),
-              const Text('Неверный код-пароль',
-                  style: TextStyle(color: Colors.redAccent)),
-            ],
-            const SizedBox(height: 36),
-            for (final row in [
-              ['1', '2', '3'],
-              ['4', '5', '6'],
-              ['7', '8', '9'],
-              ['', '0', '⌫'],
-            ])
+              const SizedBox(height: 24),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: row.map((key) {
-                  if (key.isEmpty) return const SizedBox(width: 84, height: 72);
-                  return Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(36),
-                      onTap: () {
-                        if (key == '⌫') {
-                          if (entered.isNotEmpty) {
-                            setState(() => entered =
-                                entered.substring(0, entered.length - 1));
+                children: List.generate(4, (i) {
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    margin: const EdgeInsets.symmetric(horizontal: 10),
+                    width: 15,
+                    height: 15,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: i < entered.length
+                          ? s.accentColor
+                          : s.subTextColor.withAlpha(60),
+                    ),
+                  );
+                }),
+              ),
+              if (error) ...[
+                const SizedBox(height: 12),
+                const Text('Неверный код-пароль',
+                    style: TextStyle(color: Colors.redAccent)),
+              ],
+              const SizedBox(height: 36),
+              for (final row in [
+                ['1', '2', '3'],
+                ['4', '5', '6'],
+                ['7', '8', '9'],
+                ['', '0', '⌫'],
+              ])
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: row.map((key) {
+                    if (key.isEmpty) {
+                      return const SizedBox(width: 84, height: 72);
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: WostTap(
+                        pressedScale: 0.88,
+                        onTap: () {
+                          if (key == '⌫') {
+                            if (entered.isNotEmpty) {
+                              setState(() => entered =
+                                  entered.substring(0, entered.length - 1));
+                            }
+                          } else {
+                            _press(key);
                           }
-                        } else {
-                          _press(key);
-                        }
-                      },
-                      child: Container(
-                        width: 68,
-                        height: 68,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: s.surfaceColor,
-                        ),
-                        child: Text(
-                          key,
-                          style: TextStyle(
-                            fontSize: 24,
-                            color: s.textColor,
-                            fontWeight: FontWeight.w500,
+                        },
+                        child: Container(
+                          width: 68,
+                          height: 68,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: s.glassFill,
+                            border:
+                                Border.all(color: s.glassBorder, width: 0.8),
+                          ),
+                          child: Text(
+                            key,
+                            style: TextStyle(
+                              fontSize: 24,
+                              color: s.textColor,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  );
-                }).toList(),
-              ),
-          ],
+                    );
+                  }).toList(),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -4280,176 +4856,218 @@ class AppearanceScreen extends StatelessWidget {
       builder: (context, _) {
         final s = settings;
         return Scaffold(
-          backgroundColor: s.bgColor,
-          appBar: AppBar(
-            backgroundColor: s.appBarColor,
-            title: const Text('Оформление'),
-          ),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(18),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: s.getChatBackgroundDecoration(),
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(title: const Text('Оформление')),
+          body: WostAmbientBackground(
+            settings: s,
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                MediaQuery.of(context).padding.top + 66,
+                18,
+                32,
+              ),
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: s.getChatBackgroundDecoration(),
+                    child: Column(
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: s.incomingBubbleColor,
+                              borderRadius: BorderRadius.only(
+                                topLeft: Radius.circular(s.bubbleRadius),
+                                topRight: Radius.circular(s.bubbleRadius),
+                                bottomRight: Radius.circular(s.bubbleRadius),
+                                bottomLeft: const Radius.circular(6),
+                              ),
+                            ),
+                            child: Text(
+                              'Вот теперь выглядит как надо!',
+                              style: TextStyle(
+                                  color: s.textColor, fontSize: s.fontSize),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              gradient: s.accentGradient,
+                              borderRadius: BorderRadius.only(
+                                topLeft: Radius.circular(s.bubbleRadius),
+                                topRight: Radius.circular(s.bubbleRadius),
+                                bottomLeft: Radius.circular(s.bubbleRadius),
+                                bottomRight: const Radius.circular(6),
+                              ),
+                            ),
+                            child: Text(
+                              'Стекло, градиенты и плавность 🔥',
+                              style: TextStyle(
+                                  color: Colors.white, fontSize: s.fontSize),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Text('ТЕМА',
+                    style: TextStyle(
+                        color: s.subTextColor,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1)),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    _themeCard(s, 'Ночная', WostThemeType.darkBlue,
+                        const Color(0xFF0E1624)),
+                    _themeCard(s, 'Графит', WostThemeType.dark,
+                        const Color(0xFF18181E)),
+                    _themeCard(s, 'AMOLED', WostThemeType.amoled, Colors.black),
+                    _themeCard(s, 'Светлая', WostThemeType.light,
+                        const Color(0xFFE9EEF5)),
+                  ],
+                ),
+                const SizedBox(height: 22),
+                Text('АКЦЕНТ',
+                    style: TextStyle(
+                        color: s.subTextColor,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1)),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: List.generate(s.accentPalette.length, (i) {
+                    final color = s.accentPalette[i];
+                    final selected = s.accentIndex == i;
+                    return WostTap(
+                      pressedScale: 0.88,
+                      onTap: () => s.updateAndSave(() => s.accentIndex = i),
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                          border: selected
+                              ? Border.all(color: s.textColor, width: 3)
+                              : null,
+                          boxShadow: selected
+                              ? [
+                                  BoxShadow(
+                                    color: color.withAlpha(120),
+                                    blurRadius: 12,
+                                  )
+                                ]
+                              : null,
+                        ),
+                        child: selected
+                            ? const Icon(Icons.check_rounded,
+                                color: Colors.white)
+                            : null,
+                      ),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 22),
+                Text('ОБОИ ЧАТА',
+                    style: TextStyle(
+                        color: s.subTextColor,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1)),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 42,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: s.wallpaperNames.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final active = s.wallpaperIndex == i;
+                      return ChoiceChip(
+                        label: Text(s.wallpaperNames[i]),
+                        selected: active,
+                        selectedColor: s.accentColor,
+                        labelStyle: TextStyle(
+                            color: active ? Colors.white : s.textColor),
+                        backgroundColor: s.surfaceColor,
+                        side: BorderSide(color: s.glassBorder),
+                        onSelected: (_) =>
+                            s.updateAndSave(() => s.wallpaperIndex = i),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 22),
+                WostGlass(
+                  borderRadius: 22,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                  color: s.glassFill,
+                  borderColor: s.glassBorder,
                   child: Column(
                     children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: s.incomingBubbleColor,
-                            borderRadius: BorderRadius.only(
-                              topLeft: Radius.circular(s.bubbleRadius),
-                              topRight: Radius.circular(s.bubbleRadius),
-                              bottomRight: Radius.circular(s.bubbleRadius),
-                              bottomLeft: const Radius.circular(4),
-                            ),
-                          ),
-                          child: Text(
-                            'Новый дизайн Wost v0.3!',
-                            style: TextStyle(
-                                color: s.textColor, fontSize: s.fontSize),
-                          ),
-                        ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Размер текста',
+                              style: TextStyle(color: s.textColor)),
+                          Text('${s.fontSize.round()}',
+                              style: TextStyle(
+                                  color: s.accentColor,
+                                  fontWeight: FontWeight.w700)),
+                        ],
                       ),
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: s.accentColor,
-                            borderRadius: BorderRadius.only(
-                              topLeft: Radius.circular(s.bubbleRadius),
-                              topRight: Radius.circular(s.bubbleRadius),
-                              bottomLeft: Radius.circular(s.bubbleRadius),
-                              bottomRight: const Radius.circular(4),
-                            ),
-                          ),
-                          child: Text(
-                            'Всё плавно и по твоему эскизу 🔥',
-                            style: TextStyle(
-                                color: Colors.white, fontSize: s.fontSize),
-                          ),
-                        ),
+                      Slider(
+                        value: s.fontSize,
+                        min: 12,
+                        max: 21,
+                        divisions: 9,
+                        activeColor: s.accentColor,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.fontSize = v),
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Скругление пузырей',
+                              style: TextStyle(color: s.textColor)),
+                          Text('${s.bubbleRadius.round()}',
+                              style: TextStyle(
+                                  color: s.accentColor,
+                                  fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                      Slider(
+                        value: s.bubbleRadius,
+                        min: 8,
+                        max: 24,
+                        divisions: 8,
+                        activeColor: s.accentColor,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.bubbleRadius = v),
                       ),
                     ],
                   ),
                 ),
-              ),
-              const SizedBox(height: 22),
-              Text('Цветовая тема',
-                  style: TextStyle(
-                      color: s.accentColor, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  _themeCard(s, 'Ночная', WostThemeType.darkBlue,
-                      const Color(0xFF17212B)),
-                  _themeCard(
-                      s, 'Тёмная', WostThemeType.dark, const Color(0xFF1F1F23)),
-                  _themeCard(s, 'AMOLED', WostThemeType.amoled, Colors.black),
-                  _themeCard(s, 'Светлая', WostThemeType.light,
-                      const Color(0xFFE5E7EB)),
-                ],
-              ),
-              const SizedBox(height: 22),
-              Text('Цвет акцента',
-                  style: TextStyle(
-                      color: s.accentColor, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: List.generate(s.accentPalette.length, (i) {
-                  final color = s.accentPalette[i];
-                  final selected = s.accentIndex == i;
-                  return GestureDetector(
-                    onTap: () => s.updateAndSave(() => s.accentIndex = i),
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        border: selected
-                            ? Border.all(color: s.textColor, width: 3)
-                            : null,
-                      ),
-                      child: selected
-                          ? const Icon(Icons.check, color: Colors.white)
-                          : null,
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 22),
-              Text('Обои чата',
-                  style: TextStyle(
-                      color: s.accentColor, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 44,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: s.wallpaperNames.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final active = s.wallpaperIndex == i;
-                    return ChoiceChip(
-                      label: Text(s.wallpaperNames[i]),
-                      selected: active,
-                      selectedColor: s.accentColor,
-                      labelStyle: TextStyle(
-                          color: active ? Colors.white : s.textColor),
-                      backgroundColor: s.surfaceColor,
-                      onSelected: (_) =>
-                          s.updateAndSave(() => s.wallpaperIndex = i),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 22),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Размер текста', style: TextStyle(color: s.textColor)),
-                  Text('${s.fontSize.round()}',
-                      style: TextStyle(
-                          color: s.accentColor, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              Slider(
-                value: s.fontSize,
-                min: 12,
-                max: 21,
-                divisions: 9,
-                activeColor: s.accentColor,
-                onChanged: (v) => s.updateAndSave(() => s.fontSize = v),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Скругление углов',
-                      style: TextStyle(color: s.textColor)),
-                  Text('${s.bubbleRadius.round()}',
-                      style: TextStyle(
-                          color: s.accentColor, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              Slider(
-                value: s.bubbleRadius,
-                min: 6,
-                max: 24,
-                divisions: 9,
-                activeColor: s.accentColor,
-                onChanged: (v) => s.updateAndSave(() => s.bubbleRadius = v),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -4460,17 +5078,18 @@ class AppearanceScreen extends StatelessWidget {
       WostSettings s, String name, WostThemeType type, Color preview) {
     final active = s.themeType == type;
     return Expanded(
-      child: GestureDetector(
+      child: WostTap(
+        pressedScale: 0.94,
         onTap: () => s.updateAndSave(() => s.themeType = type),
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 4),
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.symmetric(vertical: 14),
           decoration: BoxDecoration(
             color: preview,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: active ? s.accentColor : s.dividerColor,
-              width: active ? 2.5 : 1,
+              color: active ? s.accentColor : s.glassBorder,
+              width: active ? 2.2 : 0.8,
             ),
           ),
           child: Column(
@@ -4514,47 +5133,69 @@ class NotificationsScreen extends StatelessWidget {
       builder: (context, _) {
         final s = settings;
         return Scaffold(
-          backgroundColor: s.bgColor,
-          appBar: AppBar(
-            backgroundColor: s.appBarColor,
-            title: const Text('Уведомления и звуки'),
-          ),
-          body: ListView(
-            children: [
-              SwitchListTile(
-                title: Text('Уведомления Wost',
-                    style: TextStyle(color: s.textColor)),
-                value: s.notificationsEnabled,
-                onChanged: (v) =>
-                    s.updateAndSave(() => s.notificationsEnabled = v),
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(title: const Text('Уведомления и звуки')),
+          body: WostAmbientBackground(
+            settings: s,
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                MediaQuery.of(context).padding.top + 66,
+                18,
+                32,
               ),
-              SwitchListTile(
-                title: Text('Уведомления из групп и каналов',
-                    style: TextStyle(color: s.textColor)),
-                value: s.groupNotifications,
-                onChanged: (v) =>
-                    s.updateAndSave(() => s.groupNotifications = v),
-              ),
-              SwitchListTile(
-                title: Text('Звук в приложении',
-                    style: TextStyle(color: s.textColor)),
-                value: s.soundEnabled,
-                onChanged: (v) => s.updateAndSave(() => s.soundEnabled = v),
-              ),
-              SwitchListTile(
-                title: Text('Вибрация', style: TextStyle(color: s.textColor)),
-                value: s.vibrationEnabled,
-                onChanged: (v) =>
-                    s.updateAndSave(() => s.vibrationEnabled = v),
-              ),
-              SwitchListTile(
-                title: Text('Показывать текст сообщения',
-                    style: TextStyle(color: s.textColor)),
-                value: s.showMessagePreview,
-                onChanged: (v) =>
-                    s.updateAndSave(() => s.showMessagePreview = v),
-              ),
-            ],
+              children: [
+                WostGlass(
+                  borderRadius: 24,
+                  color: s.glassFill,
+                  borderColor: s.glassBorder,
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        title: Text('Уведомления Wost',
+                            style: TextStyle(color: s.textColor)),
+                        value: s.notificationsEnabled,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.notificationsEnabled = v),
+                      ),
+                      Divider(height: 1, indent: 16, color: s.dividerColor),
+                      SwitchListTile(
+                        title: Text('Группы и каналы',
+                            style: TextStyle(color: s.textColor)),
+                        value: s.groupNotifications,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.groupNotifications = v),
+                      ),
+                      Divider(height: 1, indent: 16, color: s.dividerColor),
+                      SwitchListTile(
+                        title: Text('Звук в приложении',
+                            style: TextStyle(color: s.textColor)),
+                        value: s.soundEnabled,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.soundEnabled = v),
+                      ),
+                      Divider(height: 1, indent: 16, color: s.dividerColor),
+                      SwitchListTile(
+                        title: Text('Вибрация',
+                            style: TextStyle(color: s.textColor)),
+                        value: s.vibrationEnabled,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.vibrationEnabled = v),
+                      ),
+                      Divider(height: 1, indent: 16, color: s.dividerColor),
+                      SwitchListTile(
+                        title: Text('Показывать текст сообщения',
+                            style: TextStyle(color: s.textColor)),
+                        value: s.showMessagePreview,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.showMessagePreview = v),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -4573,6 +5214,7 @@ class PrivacyScreen extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: s.surfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: Text('Код-пароль (4 цифры)',
             style: TextStyle(color: s.textColor)),
         content: TextField(
@@ -4624,76 +5266,100 @@ class PrivacyScreen extends StatelessWidget {
       builder: (context, _) {
         final s = settings;
         return Scaffold(
-          backgroundColor: s.bgColor,
-          appBar: AppBar(
-            backgroundColor: s.appBarColor,
-            title: const Text('Конфиденциальность'),
-          ),
-          body: ListView(
-            children: [
-              ListTile(
-                leading: Icon(Icons.pin_rounded, color: s.accentColor),
-                title: Text('Код-пароль', style: TextStyle(color: s.textColor)),
-                subtitle: Text(
-                  s.passcode != null ? 'Включён' : 'Выключен',
-                  style: TextStyle(color: s.subTextColor),
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(title: const Text('Конфиденциальность')),
+          body: WostAmbientBackground(
+            settings: s,
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                MediaQuery.of(context).padding.top + 66,
+                18,
+                32,
+              ),
+              children: [
+                WostGlass(
+                  borderRadius: 24,
+                  color: s.glassFill,
+                  borderColor: s.glassBorder,
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: Icon(Icons.pin_rounded, color: s.accentColor),
+                        title: Text('Код-пароль',
+                            style: TextStyle(color: s.textColor)),
+                        subtitle: Text(
+                          s.passcode != null ? 'Включён' : 'Выключен',
+                          style: TextStyle(color: s.subTextColor),
+                        ),
+                        onTap: () => _setPasscodeDialog(context),
+                      ),
+                      Divider(height: 1, indent: 56, color: s.dividerColor),
+                      SwitchListTile(
+                        secondary: Icon(Icons.shield_outlined,
+                            color: s.accentColor),
+                        title: Text('Облачный пароль (2FA)',
+                            style: TextStyle(color: s.textColor)),
+                        value: s.twoFactorEnabled,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.twoFactorEnabled = v),
+                      ),
+                      Divider(height: 1, indent: 56, color: s.dividerColor),
+                      ListTile(
+                        leading: Icon(Icons.visibility_outlined,
+                            color: s.accentColor),
+                        title: Text('Время захода',
+                            style: TextStyle(color: s.textColor)),
+                        trailing: DropdownButton<String>(
+                          dropdownColor: s.surfaceColor,
+                          value: s.lastSeenPrivacy,
+                          style: TextStyle(color: s.accentColor),
+                          underline: const SizedBox(),
+                          items: const [
+                            DropdownMenuItem(value: 'Все', child: Text('Все')),
+                            DropdownMenuItem(
+                                value: 'Контакты', child: Text('Контакты')),
+                            DropdownMenuItem(
+                                value: 'Никто', child: Text('Никто')),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) {
+                              s.updateAndSave(() => s.lastSeenPrivacy = v);
+                            }
+                          },
+                        ),
+                      ),
+                      Divider(height: 1, indent: 56, color: s.dividerColor),
+                      ListTile(
+                        leading:
+                            Icon(Icons.mail_outline, color: s.accentColor),
+                        title: Text('Кто видит почту',
+                            style: TextStyle(color: s.textColor)),
+                        trailing: DropdownButton<String>(
+                          dropdownColor: s.surfaceColor,
+                          value: s.emailPrivacy,
+                          style: TextStyle(color: s.accentColor),
+                          underline: const SizedBox(),
+                          items: const [
+                            DropdownMenuItem(value: 'Все', child: Text('Все')),
+                            DropdownMenuItem(
+                                value: 'Контакты', child: Text('Контакты')),
+                            DropdownMenuItem(
+                                value: 'Никто', child: Text('Никто')),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) {
+                              s.updateAndSave(() => s.emailPrivacy = v);
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                onTap: () => _setPasscodeDialog(context),
-              ),
-              SwitchListTile(
-                secondary: Icon(Icons.shield_outlined, color: s.accentColor),
-                title: Text('Облачный пароль (2FA)',
-                    style: TextStyle(color: s.textColor)),
-                value: s.twoFactorEnabled,
-                onChanged: (v) =>
-                    s.updateAndSave(() => s.twoFactorEnabled = v),
-              ),
-              ListTile(
-                leading:
-                    Icon(Icons.visibility_outlined, color: s.accentColor),
-                title: Text('Кто видит время захода',
-                    style: TextStyle(color: s.textColor)),
-                trailing: DropdownButton<String>(
-                  dropdownColor: s.surfaceColor,
-                  value: s.lastSeenPrivacy,
-                  style: TextStyle(color: s.accentColor),
-                  underline: const SizedBox(),
-                  items: const [
-                    DropdownMenuItem(value: 'Все', child: Text('Все')),
-                    DropdownMenuItem(
-                        value: 'Контакты', child: Text('Контакты')),
-                    DropdownMenuItem(value: 'Никто', child: Text('Никто')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      s.updateAndSave(() => s.lastSeenPrivacy = v);
-                    }
-                  },
-                ),
-              ),
-              ListTile(
-                leading: Icon(Icons.email_outlined, color: s.accentColor),
-                title: Text('Кто видит почту',
-                    style: TextStyle(color: s.textColor)),
-                trailing: DropdownButton<String>(
-                  dropdownColor: s.surfaceColor,
-                  value: s.emailPrivacy,
-                  style: TextStyle(color: s.accentColor),
-                  underline: const SizedBox(),
-                  items: const [
-                    DropdownMenuItem(value: 'Все', child: Text('Все')),
-                    DropdownMenuItem(
-                        value: 'Контакты', child: Text('Контакты')),
-                    DropdownMenuItem(value: 'Никто', child: Text('Никто')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      s.updateAndSave(() => s.emailPrivacy = v);
-                    }
-                  },
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -4712,73 +5378,99 @@ class DataStorageScreen extends StatelessWidget {
       builder: (context, _) {
         final s = settings;
         return Scaffold(
-          backgroundColor: s.bgColor,
-          appBar: AppBar(
-            backgroundColor: s.appBarColor,
-            title: const Text('Данные и память'),
-          ),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: s.surfaceColor,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      '${s.cacheSizeMb} МБ',
-                      style: TextStyle(
-                        color: s.accentColor,
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(title: const Text('Данные и память')),
+          body: WostAmbientBackground(
+            settings: s,
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                MediaQuery.of(context).padding.top + 66,
+                18,
+                32,
+              ),
+              children: [
+                WostGlass(
+                  borderRadius: 24,
+                  padding: const EdgeInsets.all(22),
+                  color: s.glassFill,
+                  borderColor: s.glassBorder,
+                  child: Column(
+                    children: [
+                      Text(
+                        '${s.cacheSizeMb} МБ',
+                        style: TextStyle(
+                          color: s.accentColor,
+                          fontSize: 34,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text('Занято кэшем Wost',
-                        style: TextStyle(color: s.subTextColor)),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                            backgroundColor: s.accentColor),
-                        onPressed: () {
+                      const SizedBox(height: 4),
+                      Text('Занято кэшем Wost',
+                          style: TextStyle(color: s.subTextColor)),
+                      const SizedBox(height: 18),
+                      WostTap(
+                        onTap: () {
                           s.updateAndSave(() => s.cacheSizeMb = 0.0);
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(content: Text('Кэш очищен')),
                           );
                         },
-                        child: const Text('Очистить кэш'),
+                        child: Container(
+                          height: 46,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            gradient: s.accentGradient,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: const Text(
+                            'Очистить кэш',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              SwitchListTile(
-                title: Text('Автозагрузка по Wi-Fi',
-                    style: TextStyle(color: s.textColor)),
-                value: s.autoDownloadWifi,
-                onChanged: (v) =>
-                    s.updateAndSave(() => s.autoDownloadWifi = v),
-              ),
-              SwitchListTile(
-                title: Text('Автозагрузка по мобильной сети',
-                    style: TextStyle(color: s.textColor)),
-                value: s.autoDownloadMobile,
-                onChanged: (v) =>
-                    s.updateAndSave(() => s.autoDownloadMobile = v),
-              ),
-              SwitchListTile(
-                title: Text('Экономия трафика',
-                    style: TextStyle(color: s.textColor)),
-                value: s.dataSaver,
-                onChanged: (v) => s.updateAndSave(() => s.dataSaver = v),
-              ),
-            ],
+                const SizedBox(height: 16),
+                WostGlass(
+                  borderRadius: 24,
+                  color: s.glassFill,
+                  borderColor: s.glassBorder,
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        title: Text('Автозагрузка по Wi-Fi',
+                            style: TextStyle(color: s.textColor)),
+                        value: s.autoDownloadWifi,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.autoDownloadWifi = v),
+                      ),
+                      Divider(height: 1, indent: 16, color: s.dividerColor),
+                      SwitchListTile(
+                        title: Text('По мобильной сети',
+                            style: TextStyle(color: s.textColor)),
+                        value: s.autoDownloadMobile,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.autoDownloadMobile = v),
+                      ),
+                      Divider(height: 1, indent: 16, color: s.dividerColor),
+                      SwitchListTile(
+                        title: Text('Экономия трафика',
+                            style: TextStyle(color: s.textColor)),
+                        value: s.dataSaver,
+                        onChanged: (v) =>
+                            s.updateAndSave(() => s.dataSaver = v),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         );
       },
