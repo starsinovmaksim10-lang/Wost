@@ -995,7 +995,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       if (row != null && mounted) {
-        setState(() => myProfile = WostProfile.fromMap(row));
+        setState(() => myProfile = WostProfile.fromMap(row!));
       }
       _pingOnline();
     } catch (_) {}
