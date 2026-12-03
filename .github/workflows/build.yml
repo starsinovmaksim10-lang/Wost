@@ -31,6 +31,7 @@ jobs:
           cp -r /tmp/wost_backup/lib .
           cp /tmp/wost_backup/pubspec.yaml .
           sed -i 's/android:label="wost"/android:label="Wost"/g' android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
 
       - name: Get dependencies
         run: flutter pub get
@@ -41,5 +42,5 @@ jobs:
       - name: Upload Wost APK
         uses: actions/upload-artifact@v4
         with:
-          name: Wost-v0.1-APK
+          name: Wost-v0.2-APK
           path: build/app/outputs/flutter-apk/app-release.apk
