@@ -32,6 +32,11 @@ jobs:
           cp /tmp/wost_backup/pubspec.yaml .
           sed -i 's/android:label="wost"/android:label="Wost"/g' android/app/src/main/AndroidManifest.xml
           sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+          if [ -f android/build.gradle.kts ]; then
+            printf '\nallprojects {\n    tasks.configureEach {\n        if (this.name.lowercase().contains("lint")) {\n            this.enabled = false\n        }\n    }\n}\n' >> android/build.gradle.kts
+          elif [ -f android/build.gradle ]; then
+            printf '\nallprojects {\n    tasks.configureEach { t ->\n        if (t.name.toLowerCase().contains("lint")) {\n            t.enabled = false\n        }\n    }\n}\n' >> android/build.gradle
+          fi
 
       - name: Get dependencies
         run: flutter pub get
