@@ -1,11 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 typedef JsonList = List<JsonMap>;
+typedef StringList = List<String>;
+typedef StringMap = Map<String, String>;
 
 const String kSupabaseUrl = 'https://alqrlbtyrnldjfyjxbxn.supabase.co';
 const String kSupabaseKey = 'sb_publishable_gE-skOXHu_u7qzx8bpkO2g_4JwvhPih';
@@ -24,12 +29,78 @@ Future<void> main() async {
 }
 
 // ==========================================
-// МОДЕЛИ ДАННЫХ (СЕРВЕР)
+// ПЛАВНЫЕ ПЕРЕХОДЫ МЕЖДУ ВСЕМИ ЭКРАНАМИ
+// ==========================================
+
+class WostPageRoute<T> extends PageRouteBuilder<T> {
+  WostPageRoute({required Widget page})
+      : super(
+          transitionDuration: const Duration(milliseconds: 320),
+          reverseTransitionDuration: const Duration(milliseconds: 260),
+          pageBuilder: (_, __, ___) => page,
+          transitionsBuilder: (_, animation, __, child) {
+            final curved = CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+              reverseCurve: Curves.easeInCubic,
+            );
+            return FadeTransition(
+              opacity: curved,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0.06, 0.0),
+                  end: Offset.zero,
+                ).animate(curved),
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
+                  child: child,
+                ),
+              ),
+            );
+          },
+        );
+}
+
+// ==========================================
+// МОДЕЛИ ДАННЫХ
 // ==========================================
 
 enum WostThemeType { darkBlue, dark, amoled, light }
 
-enum ChatFilter { all, personal, groups, channels }
+enum WostFolderKind { all, personal, groups, channels, custom }
+
+class WostFolder {
+  final String id;
+  final String name;
+  final WostFolderKind kind;
+  final StringList chatIds;
+
+  WostFolder({
+    required this.id,
+    required this.name,
+    required this.kind,
+    StringList? chatIds,
+  }) : chatIds = chatIds ?? <String>[];
+
+  JsonMap toMap() => {
+        'id': id,
+        'name': name,
+        'kind': kind.index,
+        'chatIds': chatIds,
+      };
+
+  factory WostFolder.fromMap(JsonMap map) {
+    final kIdx = (map['kind'] ?? 0) as int;
+    final rawIds = (map['chatIds'] as List?) ?? [];
+    return WostFolder(
+      id: (map['id'] ?? '').toString(),
+      name: (map['name'] ?? 'Папка').toString(),
+      kind: WostFolderKind
+          .values[kIdx.clamp(0, WostFolderKind.values.length - 1)],
+      chatIds: rawIds.map((e) => e.toString()).toList(),
+    );
+  }
+}
 
 class WostProfile {
   final String id;
@@ -37,6 +108,7 @@ class WostProfile {
   final String username;
   final String displayName;
   final String bio;
+  final String? avatarUrl;
   final DateTime? lastSeen;
 
   WostProfile({
@@ -45,6 +117,7 @@ class WostProfile {
     required this.username,
     required this.displayName,
     required this.bio,
+    this.avatarUrl,
     this.lastSeen,
   });
 
@@ -55,6 +128,7 @@ class WostProfile {
       username: (map['username'] ?? 'user') as String,
       displayName: (map['display_name'] ?? 'Пользователь') as String,
       bio: (map['bio'] ?? '') as String,
+      avatarUrl: map['avatar_url'] as String?,
       lastSeen: map['last_seen'] != null
           ? DateTime.tryParse(map['last_seen'].toString())?.toLocal()
           : null,
@@ -91,6 +165,7 @@ class WostChatSummary {
   final bool isChannel;
   final bool isSaved;
   final String title;
+  final String? avatarUrl;
   final WostProfile? otherUser;
   final String lastMessage;
   final DateTime? lastMessageAt;
@@ -102,23 +177,30 @@ class WostChatSummary {
     required this.isChannel,
     required this.isSaved,
     required this.title,
+    this.avatarUrl,
     this.otherUser,
     required this.lastMessage,
     this.lastMessageAt,
     this.unreadCount = 0,
   });
 
-  String get displayTitle {
+  String resolvedTitle(WostSettings settings) {
     if (isSaved) return 'Избранное';
     if (isGroup || isChannel) return title.isEmpty ? 'Чат' : title;
-    return otherUser?.displayName ?? 'Пользователь';
+    if (otherUser != null) return settings.resolveProfileName(otherUser!);
+    return 'Пользователь';
   }
 
-  String get avatarLetter {
+  String? get resolvedAvatarUrl {
+    if (isSaved) return null;
+    if (isGroup || isChannel) return avatarUrl;
+    return otherUser?.avatarUrl;
+  }
+
+  String avatarLetter(WostSettings settings) {
     if (isSaved) return '★';
-    return displayTitle.trim().isNotEmpty
-        ? displayTitle.trim().characters.first.toUpperCase()
-        : 'W';
+    final t = resolvedTitle(settings).trim();
+    return t.isNotEmpty ? t.characters.first.toUpperCase() : 'W';
   }
 
   String get formattedTime {
@@ -188,7 +270,88 @@ class WostMessage {
 }
 
 // ==========================================
-// НАСТРОЙКИ С СОХРАНЕНИЕМ В ПАМЯТЬ ТЕЛЕФОНА
+// УНИВЕРСАЛЬНЫЙ КРУГЛЫЙ АВАТАР (ФОТО ИЛИ БУКВА)
+// ==========================================
+
+class WostAvatar extends StatelessWidget {
+  final String? imageUrl;
+  final String letter;
+  final double size;
+  final List<Color> gradient;
+  final bool showOnline;
+  final Color borderBgColor;
+
+  const WostAvatar({
+    super.key,
+    required this.imageUrl,
+    required this.letter,
+    required this.size,
+    required this.gradient,
+    this.showOnline = false,
+    this.borderBgColor = Colors.black,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasImg = imageUrl != null && imageUrl!.trim().isNotEmpty;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: gradient,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          alignment: Alignment.center,
+          child: hasImg
+              ? Image.network(
+                  imageUrl!,
+                  width: size,
+                  height: size,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => _letterText(),
+                )
+              : _letterText(),
+        ),
+        if (showOnline)
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Container(
+              width: size * 0.28,
+              height: size * 0.28,
+              decoration: BoxDecoration(
+                color: const Color(0xFF22C55E),
+                shape: BoxShape.circle,
+                border: Border.all(color: borderBgColor, width: 2),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _letterText() {
+    return Text(
+      letter,
+      style: TextStyle(
+        color: Colors.white,
+        fontSize: size * 0.42,
+        fontWeight: FontWeight.bold,
+      ),
+    );
+  }
+}
+
+// ==========================================
+// НАСТРОЙКИ, ПАПКИ И КОНТАКТЫ (СОХРАНЕНИЕ НА УСТРОЙСТВЕ)
 // ==========================================
 
 class WostSettings extends ChangeNotifier {
@@ -215,6 +378,13 @@ class WostSettings extends ChangeNotifier {
   bool dataSaver = false;
   double cacheSizeMb = 12.4;
 
+  // Настраиваемые папки чатов (можно убирать все — зона исчезнет)
+  List<WostFolder> folders = [];
+
+  // Сохранённые контакты и кастомные имена («как ты его записал»)
+  StringList savedContactIds = [];
+  StringMap contactAliases = {};
+
   final List<Color> accentPalette = const [
     Color(0xFF3390EC),
     Color(0xFF8B5CF6),
@@ -233,6 +403,14 @@ class WostSettings extends ChangeNotifier {
   ];
 
   Color get accentColor => accentPalette[accentIndex % accentPalette.length];
+
+  List<WostFolder> _defaultFolders() => [
+        WostFolder(id: 'f_all', name: 'Все', kind: WostFolderKind.all),
+        WostFolder(
+            id: 'f_personal', name: 'Личные', kind: WostFolderKind.personal),
+        WostFolder(
+            id: 'f_channels', name: 'Каналы', kind: WostFolderKind.channels),
+      ];
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -261,6 +439,32 @@ class WostSettings extends ChangeNotifier {
     autoDownloadWifi = prefs.getBool('autoDownloadWifi') ?? true;
     autoDownloadMobile = prefs.getBool('autoDownloadMobile') ?? false;
     dataSaver = prefs.getBool('dataSaver') ?? false;
+
+    final rawFolders = prefs.getString('wost_folders_v3');
+    if (rawFolders == null) {
+      folders = _defaultFolders();
+    } else {
+      try {
+        final decoded = jsonDecode(rawFolders) as List;
+        folders = decoded
+            .map((e) => WostFolder.fromMap(e as JsonMap))
+            .toList();
+      } catch (_) {
+        folders = _defaultFolders();
+      }
+    }
+
+    savedContactIds = prefs.getStringList('wost_saved_contacts') ?? [];
+    final rawAliases = prefs.getString('wost_contact_aliases');
+    if (rawAliases != null) {
+      try {
+        final decoded = jsonDecode(rawAliases) as JsonMap;
+        contactAliases = decoded.map((k, v) => MapEntry(k, v.toString()));
+      } catch (_) {
+        contactAliases = {};
+      }
+    }
+
     notifyListeners();
   }
 
@@ -290,12 +494,91 @@ class WostSettings extends ChangeNotifier {
     await prefs.setBool('autoDownloadWifi', autoDownloadWifi);
     await prefs.setBool('autoDownloadMobile', autoDownloadMobile);
     await prefs.setBool('dataSaver', dataSaver);
+
+    await prefs.setString(
+      'wost_folders_v3',
+      jsonEncode(folders.map((f) => f.toMap()).toList()),
+    );
+    await prefs.setStringList('wost_saved_contacts', savedContactIds);
+    await prefs.setString('wost_contact_aliases', jsonEncode(contactAliases));
   }
 
   void updateAndSave(VoidCallback action) {
     action();
     notifyListeners();
     _save();
+  }
+
+  // Управление папками
+  void addFolder(String name, WostFolderKind kind, {StringList? chatIds}) {
+    final clean = name.trim();
+    if (clean.isEmpty) return;
+    updateAndSave(() {
+      folders.add(
+        WostFolder(
+          id: 'f_${DateTime.now().millisecondsSinceEpoch}',
+          name: clean,
+          kind: kind,
+          chatIds: chatIds,
+        ),
+      );
+    });
+  }
+
+  void removeFolder(String folderId) {
+    updateAndSave(() {
+      folders.removeWhere((f) => f.id == folderId);
+    });
+  }
+
+  void toggleChatInFolder(String folderId, String chatId) {
+    updateAndSave(() {
+      final idx = folders.indexWhere((f) => f.id == folderId);
+      if (idx == -1) return;
+      final f = folders[idx];
+      final updated = List<String>.from(f.chatIds);
+      if (updated.contains(chatId)) {
+        updated.remove(chatId);
+      } else {
+        updated.add(chatId);
+      }
+      folders[idx] = WostFolder(
+        id: f.id,
+        name: f.name,
+        kind: f.kind,
+        chatIds: updated,
+      );
+    });
+  }
+
+  // Управление контактами и кастомными именами
+  String resolveProfileName(WostProfile profile) {
+    final alias = contactAliases[profile.id];
+    if (alias != null && alias.trim().isNotEmpty) return alias.trim();
+    return profile.displayName;
+  }
+
+  void saveContact(String userId, {String? customName}) {
+    updateAndSave(() {
+      if (!savedContactIds.contains(userId)) {
+        savedContactIds.add(userId);
+      }
+      if (customName != null) {
+        final clean = customName.trim();
+        if (clean.isEmpty) {
+          contactAliases.remove(userId);
+        } else {
+          contactAliases[userId] = clean;
+        }
+      }
+    });
+  }
+
+  void removeContact(String userId) {
+    updateAndSave(() {
+      savedContactIds.remove(userId);
+      contactAliases.remove(userId);
+    });
   }
 
   void lockApp() {
@@ -319,22 +602,22 @@ class WostSettings extends ChangeNotifier {
   Color get bgColor {
     switch (themeType) {
       case WostThemeType.darkBlue:
-        return const Color(0xFF17212B);
+        return const Color(0xFF131C26);
       case WostThemeType.dark:
-        return const Color(0xFF18181B);
+        return const Color(0xFF141417);
       case WostThemeType.amoled:
         return const Color(0xFF000000);
       case WostThemeType.light:
-        return const Color(0xFFFFFFFF);
+        return const Color(0xFFF5F7FA);
     }
   }
 
   Color get appBarColor {
     switch (themeType) {
       case WostThemeType.darkBlue:
-        return const Color(0xFF232E3C);
+        return const Color(0xFF1D2836);
       case WostThemeType.dark:
-        return const Color(0xFF222226);
+        return const Color(0xFF202024);
       case WostThemeType.amoled:
         return const Color(0xFF0E0E10);
       case WostThemeType.light:
@@ -345,13 +628,13 @@ class WostSettings extends ChangeNotifier {
   Color get surfaceColor {
     switch (themeType) {
       case WostThemeType.darkBlue:
-        return const Color(0xFF1E2936);
+        return const Color(0xFF1D2937);
       case WostThemeType.dark:
-        return const Color(0xFF242429);
+        return const Color(0xFF222227);
       case WostThemeType.amoled:
-        return const Color(0xFF121215);
+        return const Color(0xFF141418);
       case WostThemeType.light:
-        return const Color(0xFFF3F4F6);
+        return const Color(0xFFFFFFFF);
     }
   }
 
@@ -388,7 +671,7 @@ class WostSettings extends ChangeNotifier {
       isLight ? const Color(0xFF6B7280) : const Color(0xFF8B9BB0);
 
   Color get dividerColor =>
-      isLight ? const Color(0xFFE5E7EB) : const Color(0xFF232F3D);
+      isLight ? const Color(0xFFE2E8F0) : const Color(0xFF2A3848);
 
   BoxDecoration getChatBackgroundDecoration() {
     switch (wallpaperIndex) {
@@ -613,7 +896,7 @@ class _AuthScreenState extends State<AuthScreen> {
         }
 
         if (authRes.session == null) {
-          throw 'На сервере всё ещё включено подтверждение почты. Проверь почту или отключи Confirm email в Supabase.';
+          throw 'На сервере включено подтверждение почты. Проверь почту или отключи Confirm email в Supabase.';
         }
 
         await supabase.from('profiles').upsert({
@@ -807,8 +1090,8 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     child: Text(
                       errorMessage!,
-                      style:
-                          const TextStyle(color: Colors.redAccent, fontSize: 13),
+                      style: const TextStyle(
+                          color: Colors.redAccent, fontSize: 13),
                     ),
                   ),
                 ],
@@ -897,7 +1180,7 @@ class _AuthScreenState extends State<AuthScreen> {
 }
 
 // ==========================================
-// ГЛАВНЫЙ ЭКРАН (ЖИВЫЕ ЧАТЫ С СЕРВЕРА)
+// ГЛАВНЫЙ ЭКРАН ПО ЭСКИЗУ WOST v0.3
 // ==========================================
 
 class HomeScreen extends StatefulWidget {
@@ -911,11 +1194,14 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   WostProfile? myProfile;
   List<WostChatSummary> chats = [];
+  List<WostProfile> contactProfiles = [];
   bool loading = true;
-  ChatFilter selectedFilter = ChatFilter.all;
-  bool isSearching = false;
-  String searchQuery = '';
-  final _searchCtrl = TextEditingController();
+
+  // 0 = Контакты (слева), 1 = Чаты (справа, открыто по умолчанию)
+  int currentTab = 1;
+  late final PageController _pageCtrl;
+
+  String? selectedFolderId;
   RealtimeChannel? _realtimeChannel;
   Timer? _heartbeatTimer;
 
@@ -924,13 +1210,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _pageCtrl = PageController(initialPage: 1);
+    if (widget.settings.folders.isNotEmpty) {
+      selectedFolderId = widget.settings.folders.first.id;
+    }
     _initHome();
   }
 
   @override
   void dispose() {
     _heartbeatTimer?.cancel();
-    _searchCtrl.dispose();
+    _pageCtrl.dispose();
     if (_realtimeChannel != null) {
       supabase.removeChannel(_realtimeChannel!);
     }
@@ -940,6 +1230,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _initHome() async {
     await _ensureMyProfile();
     await _loadChats();
+    await _loadContacts();
     _subscribeRealtime();
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 45), (_) {
       _pingOnline();
@@ -957,20 +1248,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _ensureMyProfile() async {
     try {
-      var row = await supabase
+      JsonMap? row = await supabase
           .from('profiles')
           .select()
           .eq('id', _myId)
           .maybeSingle();
-
-      if (row == null) {
-        await Future.delayed(const Duration(milliseconds: 600));
-        row = await supabase
-            .from('profiles')
-            .select()
-            .eq('id', _myId)
-            .maybeSingle();
-      }
 
       if (row == null) {
         final user = supabase.auth.currentUser!;
@@ -994,8 +1276,9 @@ class _HomeScreenState extends State<HomeScreen> {
             .maybeSingle();
       }
 
-      if (row != null && mounted) {
-        setState(() => myProfile = WostProfile.fromMap(row!));
+      final JsonMap? finalRow = row;
+      if (finalRow != null && mounted) {
+        setState(() => myProfile = WostProfile.fromMap(finalRow));
       }
       _pingOnline();
     } catch (_) {}
@@ -1003,7 +1286,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _subscribeRealtime() {
     _realtimeChannel = supabase
-        .channel('wost_home_$_myId')
+        .channel('wost_home_v3_$_myId')
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',
@@ -1081,6 +1364,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final isGroup = chatMap['is_group'] == true;
         final isChannel = chatMap['is_channel'] == true;
         final title = (chatMap['title'] ?? '') as String;
+        final chatAvatar = chatMap['avatar_url'] as String?;
         final members = membersByChat[cid] ?? [];
 
         WostProfile? other;
@@ -1109,6 +1393,7 @@ class _HomeScreenState extends State<HomeScreen> {
             isChannel: isChannel,
             isSaved: isSaved,
             title: title,
+            avatarUrl: chatAvatar,
             otherUser: other,
             lastMessage: lastText,
             lastMessageAt: lastAt,
@@ -1130,9 +1415,56 @@ class _HomeScreenState extends State<HomeScreen> {
           loading = false;
         });
       }
+      _loadContacts();
     } catch (_) {
       if (mounted) setState(() => loading = false);
     }
+  }
+
+  Future<void> _loadContacts() async {
+    try {
+      final Set<String> ids = {};
+      ids.addAll(widget.settings.savedContactIds);
+      for (final c in chats) {
+        if (!c.isGroup && !c.isChannel && c.otherUser != null) {
+          ids.add(c.otherUser!.id);
+        }
+      }
+      ids.remove(_myId);
+
+      if (ids.isEmpty) {
+        if (mounted) setState(() => contactProfiles = []);
+        return;
+      }
+
+      final rows = await supabase
+          .from('profiles')
+          .select()
+          .inFilter('id', ids.toList());
+
+      final list = (rows as List)
+          .map((e) => WostProfile.fromMap(e as JsonMap))
+          .toList();
+
+      list.sort((a, b) => widget.settings
+          .resolveProfileName(a)
+          .toLowerCase()
+          .compareTo(widget.settings.resolveProfileName(b).toLowerCase()));
+
+      if (mounted) {
+        setState(() => contactProfiles = list);
+      }
+    } catch (_) {}
+  }
+
+  void _switchTab(int index) {
+    if (currentTab == index) return;
+    setState(() => currentTab = index);
+    _pageCtrl.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   Future<void> _openOrCreateDirectChat(WostProfile target) async {
@@ -1179,6 +1511,39 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _joinAndOpenChat(JsonMap chatRow) async {
+    final cid = chatRow['id'] as String;
+    for (final c in chats) {
+      if (c.id == cid) {
+        _navigateToChat(c);
+        return;
+      }
+    }
+    try {
+      await supabase.from('chat_members').upsert({
+        'chat_id': cid,
+        'user_id': _myId,
+        'role': 'member',
+      });
+      final summary = WostChatSummary(
+        id: cid,
+        isGroup: chatRow['is_group'] == true,
+        isChannel: chatRow['is_channel'] == true,
+        isSaved: false,
+        title: (chatRow['title'] ?? 'Чат') as String,
+        avatarUrl: chatRow['avatar_url'] as String?,
+        lastMessage: 'Вы присоединились',
+        lastMessageAt: DateTime.now(),
+      );
+      await _loadChats(silent: true);
+      if (mounted) _navigateToChat(summary);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Ошибка входа в чат: $e')));
+    }
+  }
+
   Future<void> _openSavedMessages() async {
     for (final c in chats) {
       if (c.isSaved) {
@@ -1215,54 +1580,11 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {}
   }
 
-  Future<void> _createGroupOrChannel(String title, bool isChannel) async {
-    final clean = title.trim();
-    if (clean.isEmpty) return;
-    try {
-      final created = await supabase
-          .from('chats')
-          .insert({
-            'is_group': !isChannel,
-            'is_channel': isChannel,
-            'title': clean,
-          })
-          .select()
-          .single();
-      await supabase.from('chat_members').insert({
-        'chat_id': created['id'],
-        'user_id': _myId,
-        'role': 'owner',
-      });
-      await supabase.from('messages').insert({
-        'chat_id': created['id'],
-        'sender_id': _myId,
-        'content': isChannel
-            ? 'Канал «$clean» создан!'
-            : 'Группа «$clean» создана!',
-      });
-      await _loadChats(silent: true);
-      final summary = WostChatSummary(
-        id: created['id'] as String,
-        isGroup: !isChannel,
-        isChannel: isChannel,
-        isSaved: false,
-        title: clean,
-        lastMessage: '',
-        lastMessageAt: DateTime.now(),
-      );
-      if (mounted) _navigateToChat(summary);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Ошибка: $e')));
-    }
-  }
-
   void _navigateToChat(WostChatSummary chat) {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => ChatScreen(
+      WostPageRoute(
+        page: ChatScreen(
           settings: widget.settings,
           chat: chat,
         ),
@@ -1270,19 +1592,1024 @@ class _HomeScreenState extends State<HomeScreen> {
     ).then((_) => _loadChats(silent: true));
   }
 
-  void _openCreateGroupDialog({required bool isChannel}) {
-    final ctrl = TextEditingController();
+  void _openGlobalSearch() {
+    Navigator.push(
+      context,
+      WostPageRoute(
+        page: GlobalSearchScreen(
+          settings: widget.settings,
+          existingChats: chats,
+          onSelectChat: (chat) {
+            Navigator.pop(context);
+            _navigateToChat(chat);
+          },
+          onSelectUser: (user) {
+            Navigator.pop(context);
+            _openOrCreateDirectChat(user);
+          },
+          onSelectGroupOrChannel: (row) {
+            Navigator.pop(context);
+            _joinAndOpenChat(row);
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openRenameContactDialog(WostProfile user) {
     final s = widget.settings;
+    final ctrl = TextEditingController(
+      text: s.contactAliases[user.id] ?? user.displayName,
+    );
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: s.surfaceColor,
+        title: Text('Записать контакт', style: TextStyle(color: s.textColor)),
+        content: TextField(
+          controller: ctrl,
+          style: TextStyle(color: s.textColor),
+          decoration: InputDecoration(
+            labelText: 'Имя (как будет видно у тебя)',
+            labelStyle: TextStyle(color: s.subTextColor),
+            filled: true,
+            fillColor: s.bgColor,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: s.accentColor),
+            onPressed: () {
+              s.saveContact(user.id, customName: ctrl.text);
+              _loadContacts();
+              Navigator.pop(ctx);
+            },
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showChatLongPressMenu(WostChatSummary chat) {
+    final s = widget.settings;
+    final customFolders =
+        s.folders.where((f) => f.kind == WostFolderKind.custom).toList();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: s.surfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (chat.otherUser != null)
+                ListTile(
+                  leading: Icon(Icons.edit_note_rounded, color: s.accentColor),
+                  title: Text('Переименовать контакт',
+                      style: TextStyle(color: s.textColor)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openRenameContactDialog(chat.otherUser!);
+                  },
+                ),
+              for (final f in customFolders)
+                ListTile(
+                  leading: Icon(
+                    f.chatIds.contains(chat.id)
+                        ? Icons.folder_rounded
+                        : Icons.folder_outlined,
+                    color: s.accentColor,
+                  ),
+                  title: Text(
+                    f.chatIds.contains(chat.id)
+                        ? 'Убрать из папки «${f.name}»'
+                        : 'Добавить в папку «${f.name}»',
+                    style: TextStyle(color: s.textColor),
+                  ),
+                  onTap: () {
+                    s.toggleChatInFolder(f.id, chat.id);
+                    Navigator.pop(ctx);
+                  },
+                ),
+              ListTile(
+                leading: Icon(Icons.create_new_folder_outlined,
+                    color: s.subTextColor),
+                title: Text('Управление папками',
+                    style: TextStyle(color: s.textColor)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Navigator.push(
+                    context,
+                    WostPageRoute(
+                      page: ManageFoldersScreen(
+                        settings: s,
+                        allChats: chats,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<WostChatSummary> _chatsForCurrentFolder(WostSettings s) {
+    if (s.folders.isEmpty) return chats;
+    final active = s.folders.firstWhere(
+      (f) => f.id == selectedFolderId,
+      orElse: () => s.folders.first,
+    );
+    switch (active.kind) {
+      case WostFolderKind.all:
+        return chats;
+      case WostFolderKind.personal:
+        return chats.where((c) => !c.isGroup && !c.isChannel).toList();
+      case WostFolderKind.groups:
+        return chats.where((c) => c.isGroup).toList();
+      case WostFolderKind.channels:
+        return chats.where((c) => c.isChannel).toList();
+      case WostFolderKind.custom:
+        return chats.where((c) => active.chatIds.contains(c.id)).toList();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.settings,
+      builder: (context, _) {
+        final s = widget.settings;
+        return Scaffold(
+          backgroundColor: s.bgColor,
+          body: Stack(
+            children: [
+              SafeArea(
+                bottom: false,
+                child: Column(
+                  children: [
+                    // ВЕРХНЯЯ ШАПКА ПО ЭСКИЗУ:
+                    // слева шестерёнка, сверху центр под камеру, справа круглая аватарка
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          // Левая шестерёнка -> Настройки
+                          InkWell(
+                            borderRadius: BorderRadius.circular(24),
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                WostPageRoute(
+                                  page: SettingsScreen(
+                                    settings: s,
+                                    profile: myProfile,
+                                    allChats: chats,
+                                    onProfileUpdated: _ensureMyProfile,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: s.surfaceColor,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: s.dividerColor,
+                                  width: 1,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.settings_rounded,
+                                color: s.textColor,
+                                size: 24,
+                              ),
+                            ),
+                          ),
+                          // Центр свободен под фронтальную камеру телефона
+                          const SizedBox(width: 44),
+                          // Правая аватарка -> Профиль
+                          GestureDetector(
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                WostPageRoute(
+                                  page: ProfileScreen(
+                                    settings: s,
+                                    profile: myProfile,
+                                    onProfileUpdated: _ensureMyProfile,
+                                    onOpenSaved: _openSavedMessages,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: s.accentColor,
+                                  width: 2,
+                                ),
+                              ),
+                              child: WostAvatar(
+                                imageUrl: myProfile?.avatarUrl,
+                                letter: myProfile?.avatarLetter ?? 'W',
+                                size: 40,
+                                gradient: [
+                                  s.accentColor,
+                                  const Color(0xFF6366F1),
+                                ],
+                                borderBgColor: s.bgColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // ЧУТЬ НИЖЕ ПОСЕРЕДИНЕ — НАЗВАНИЕ МЕССЕНДЖЕРА WOST
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            'Wost',
+                            style: TextStyle(
+                              color: s.textColor,
+                              fontSize: 28,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.2,
+                            ),
+                          ),
+                          if (s.passcode != null) ...[
+                            const SizedBox(width: 8),
+                            GestureDetector(
+                              onTap: s.lockApp,
+                              child: Icon(
+                                Icons.lock_open_rounded,
+                                size: 18,
+                                color: s.subTextColor,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    // ПЛАВНОЕ ПЕРЕКЛЮЧЕНИЕ: КОНТАКТЫ (0) <-> ЧАТЫ (1)
+                    Expanded(
+                      child: PageView(
+                        controller: _pageCtrl,
+                        onPageChanged: (idx) {
+                          setState(() => currentTab = idx);
+                        },
+                        children: [
+                          _buildContactsPage(s),
+                          _buildChatsPage(s),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // НИЖНИЕ КНОПКИ ПО ЭСКИЗУ:
+              // слева Контакты, центр пустой под свайп телефона, справа Чаты
+              Positioned(
+                left: 24,
+                right: 24,
+                bottom: MediaQuery.of(context).padding.bottom + 14,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _bottomCircleButton(
+                      s: s,
+                      icon: currentTab == 0
+                          ? Icons.person_rounded
+                          : Icons.person_outline_rounded,
+                      active: currentTab == 0,
+                      onTap: () => _switchTab(0),
+                    ),
+                    _bottomCircleButton(
+                      s: s,
+                      icon: currentTab == 1
+                          ? Icons.chat_bubble_rounded
+                          : Icons.chat_bubble_outline_rounded,
+                      active: currentTab == 1,
+                      onTap: () => _switchTab(1),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _bottomCircleButton({
+    required WostSettings s,
+    required IconData icon,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+        width: 58,
+        height: 58,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: active ? s.accentColor : s.surfaceColor.withAlpha(240),
+          border: Border.all(
+            color: active ? s.accentColor : s.dividerColor,
+            width: 1.8,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: active
+                  ? s.accentColor.withAlpha(110)
+                  : Colors.black.withAlpha(50),
+              blurRadius: active ? 16 : 8,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Icon(
+          icon,
+          color: active ? Colors.white : s.subTextColor,
+          size: 27,
+        ),
+      ),
+    );
+  }
+
+  // СТРАНИЦА ЧАТОВ (ПО ЭСКИЗУ)
+  Widget _buildChatsPage(WostSettings s) {
+    final visibleChats = _chatsForCurrentFolder(s);
+    final hasFolders = s.folders.isNotEmpty;
+
+    final activeFolderId = hasFolders
+        ? (s.folders.any((f) => f.id == selectedFolderId)
+            ? selectedFolderId
+            : s.folders.first.id)
+        : null;
+
+    return Column(
+      children: [
+        // Зона папок (появляется если есть папки, исчезает если убрать все) + Поиск справа
+        AnimatedSize(
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 14, 14),
+            child: hasFolders
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      // Зона для папок с чатами
+                      Expanded(
+                        child: Container(
+                          height: 62,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: s.surfaceColor,
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(
+                              color: s.dividerColor,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              for (final folder in s.folders)
+                                GestureDetector(
+                                  onTap: () => setState(
+                                      () => selectedFolderId = folder.id),
+                                  onLongPress: () =>
+                                      _confirmDeleteFolder(s, folder),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutCubic,
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 15),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: activeFolderId == folder.id
+                                          ? s.accentColor
+                                          : s.bgColor.withAlpha(140),
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                    child: Text(
+                                      folder.name,
+                                      style: TextStyle(
+                                        color: activeFolderId == folder.id
+                                            ? Colors.white
+                                            : s.textColor,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              // Кнопка "+" для быстрого добавления/управления папками
+                              GestureDetector(
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    WostPageRoute(
+                                      page: ManageFoldersScreen(
+                                        settings: s,
+                                        allChats: chats,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                child: Container(
+                                  width: 40,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: s.bgColor.withAlpha(140),
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  child: Icon(
+                                    Icons.add_rounded,
+                                    color: s.accentColor,
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      // Вертикальная капсула "ПОИСК ЧАТОВ" как на эскизе
+                      GestureDetector(
+                        onTap: _openGlobalSearch,
+                        child: Container(
+                          width: 38,
+                          height: 112,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: BoxDecoration(
+                            color: s.surfaceColor,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: s.dividerColor,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.search_rounded,
+                                size: 17,
+                                color: s.accentColor,
+                              ),
+                              const SizedBox(height: 5),
+                              Expanded(
+                                child: Center(
+                                  child: RotatedBox(
+                                    quarterTurns: 1,
+                                    child: Text(
+                                      'ПОИСК ЧАТОВ',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.clip,
+                                      style: TextStyle(
+                                        color: s.textColor,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.6,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      GestureDetector(
+                        onTap: _openGlobalSearch,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: s.surfaceColor,
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(
+                              color: s.dividerColor,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.search_rounded,
+                                  size: 18, color: s.accentColor),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Поиск чатов',
+                                style: TextStyle(
+                                  color: s.textColor,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+
+        // СПИСОК ЧАТОВ-ПРЯМОКРУГОВ (НЕ НА ВЕСЬ ЭКРАН, ПО ЦЕНТРУ)
+        Expanded(
+          child: loading
+              ? const Center(child: CircularProgressIndicator())
+              : RefreshIndicator(
+                  onRefresh: _loadChats,
+                  child: visibleChats.isEmpty
+                      ? ListView(
+                          padding: const EdgeInsets.only(bottom: 100),
+                          children: [
+                            const SizedBox(height: 70),
+                            Icon(Icons.chat_bubble_outline_rounded,
+                                size: 54, color: s.subTextColor),
+                            const SizedBox(height: 12),
+                            Text(
+                              'В этой папке пока пусто',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: s.textColor,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Нажми «Поиск чатов» справа,\nчтобы найти людей, группы или каналы',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  color: s.subTextColor, fontSize: 13),
+                            ),
+                          ],
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(22, 0, 22, 100),
+                          itemCount: visibleChats.length,
+                          itemBuilder: (_, i) =>
+                              _buildPillChatCard(s, visibleChats[i]),
+                        ),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPillChatCard(WostSettings s, WostChatSummary chat) {
+    final online = chat.otherUser?.isOnline ?? false;
+    final title = chat.resolvedTitle(s);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: s.surfaceColor,
+        shape: StadiumBorder(
+          side: BorderSide(color: s.dividerColor, width: 1.1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _navigateToChat(chat),
+          onLongPress: () => _showChatLongPressMenu(chat),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(7, 7, 16, 7),
+            child: Row(
+              children: [
+                // Слева круглая аватарка собеседника
+                WostAvatar(
+                  imageUrl: chat.resolvedAvatarUrl,
+                  letter: chat.avatarLetter(s),
+                  size: 48,
+                  gradient: chat.avatarGradient,
+                  showOnline: online,
+                  borderBgColor: s.surfaceColor,
+                ),
+                const SizedBox(width: 12),
+                // По центру: выше имя, ниже сообщение
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Row(
+                        children: [
+                          if (chat.isGroup)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: Icon(Icons.group_rounded,
+                                  size: 14, color: s.subTextColor),
+                            )
+                          else if (chat.isChannel)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: Icon(Icons.campaign_rounded,
+                                  size: 14, color: s.subTextColor),
+                            ),
+                          Expanded(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: s.textColor,
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        chat.lastMessage,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: s.subTextColor,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                // Справа: сверху время, снизу кружок с количеством непрочитанных
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      chat.formattedTime,
+                      style: TextStyle(
+                        color: s.subTextColor,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    if (chat.unreadCount > 0)
+                      Container(
+                        constraints: const BoxConstraints(
+                          minWidth: 22,
+                          minHeight: 22,
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: s.accentColor,
+                          shape: chat.unreadCount < 100
+                              ? BoxShape.circle
+                              : BoxShape.rectangle,
+                          borderRadius: chat.unreadCount < 100
+                              ? null
+                              : BorderRadius.circular(11),
+                        ),
+                        child: Text(
+                          '${chat.unreadCount}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      )
+                    else
+                      const SizedBox(height: 22),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _confirmDeleteFolder(WostSettings s, WostFolder folder) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: s.surfaceColor,
+        title: Text('Удалить папку «${folder.name}»?',
+            style: TextStyle(color: s.textColor)),
+        content: Text(
+          'Чаты не удалятся. Если убрать все папки, зона папок исчезнет с экрана — её всегда можно вернуть в Настройках.',
+          style: TextStyle(color: s.subTextColor),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () {
+              s.removeFolder(folder.id);
+              Navigator.pop(ctx);
+            },
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // СТРАНИЦА КОНТАКТОВ (ЛЕВАЯ КНОПКА ВНИЗУ)
+  Widget _buildContactsPage(WostSettings s) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(22, 0, 22, 12),
+          child: Row(
+            children: [
+              Text(
+                'Контакты',
+                style: TextStyle(
+                  color: s.textColor,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const Spacer(),
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: s.surfaceColor,
+                  foregroundColor: s.accentColor,
+                ),
+                onPressed: _openGlobalSearch,
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                label: const Text('Найти'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadContacts,
+            child: contactProfiles.isEmpty
+                ? ListView(
+                    padding: const EdgeInsets.only(bottom: 100),
+                    children: [
+                      const SizedBox(height: 80),
+                      Icon(Icons.people_outline_rounded,
+                          size: 56, color: s.subTextColor),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Контактов пока нет',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: s.textColor,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Нажми «Найти» сверху, чтобы добавить\nдрузей по @юзернейму',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: s.subTextColor, fontSize: 13),
+                      ),
+                    ],
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(22, 0, 22, 100),
+                    itemCount: contactProfiles.length,
+                    itemBuilder: (_, i) {
+                      final u = contactProfiles[i];
+                      final savedName = s.resolveProfileName(u);
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Material(
+                          color: s.surfaceColor,
+                          shape: StadiumBorder(
+                            side: BorderSide(color: s.dividerColor, width: 1.1),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => _openOrCreateDirectChat(u),
+                            onLongPress: () => _openRenameContactDialog(u),
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(7, 7, 14, 7),
+                              child: Row(
+                                children: [
+                                  WostAvatar(
+                                    imageUrl: u.avatarUrl,
+                                    letter: savedName.characters.first
+                                        .toUpperCase(),
+                                    size: 46,
+                                    gradient: [
+                                      s.accentColor,
+                                      const Color(0xFF6366F1),
+                                    ],
+                                    showOnline: u.isOnline,
+                                    borderBgColor: s.surfaceColor,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          savedName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: s.textColor,
+                                            fontSize: 15.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '@${u.username} • ${u.statusText}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: s.subTextColor,
+                                            fontSize: 12.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: Icon(Icons.edit_outlined,
+                                        size: 19, color: s.subTextColor),
+                                    onPressed: () =>
+                                        _openRenameContactDialog(u),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ==========================================
+// ГЛОБАЛЬНЫЙ ПОИСК (ЧАТЫ, ВСЕ ЛЮДИ, ГРУППЫ, КАНАЛЫ)
+// ==========================================
+
+class GlobalSearchScreen extends StatefulWidget {
+  final WostSettings settings;
+  final List<WostChatSummary> existingChats;
+  final ValueChanged<WostChatSummary> onSelectChat;
+  final ValueChanged<WostProfile> onSelectUser;
+  final ValueChanged<JsonMap> onSelectGroupOrChannel;
+
+  const GlobalSearchScreen({
+    super.key,
+    required this.settings,
+    required this.existingChats,
+    required this.onSelectChat,
+    required this.onSelectUser,
+    required this.onSelectGroupOrChannel,
+  });
+
+  @override
+  State<GlobalSearchScreen> createState() => _GlobalSearchScreenState();
+}
+
+class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
+  final _ctrl = TextEditingController();
+  bool loading = true;
+  List<WostProfile> foundUsers = [];
+  JsonList foundGroups = [];
+  Timer? _debounce;
+
+  String get _myId => supabase.auth.currentUser!.id;
+
+  @override
+  void initState() {
+    super.initState();
+    _runSearch('');
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String val) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 280), () {
+      _runSearch(val);
+    });
+    setState(() {});
+  }
+
+  Future<void> _runSearch(String raw) async {
+    setState(() => loading = true);
+    final clean = raw.trim().replaceAll('@', '');
+    try {
+      final userRows = clean.isEmpty
+          ? await supabase
+              .from('profiles')
+              .select()
+              .order('created_at', ascending: false)
+              .limit(25)
+          : await supabase
+              .from('profiles')
+              .select()
+              .or('username.ilike.%$clean%,display_name.ilike.%$clean%')
+              .limit(25);
+
+      final groupRows = clean.isEmpty
+          ? await supabase
+              .from('chats')
+              .select()
+              .or('is_group.eq.true,is_channel.eq.true')
+              .order('created_at', ascending: false)
+              .limit(20)
+          : await supabase
+              .from('chats')
+              .select()
+              .or('is_group.eq.true,is_channel.eq.true')
+              .ilike('title', '%$clean%')
+              .limit(20);
+
+      if (!mounted) return;
+      setState(() {
+        foundUsers = (userRows as List)
+            .map((e) => WostProfile.fromMap(e as JsonMap))
+            .toList();
+        foundGroups =
+            (groupRows as List).map((e) => e as JsonMap).toList();
+        loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> _createGroupOrChannel(bool isChannel) async {
+    final s = widget.settings;
+    final nameCtrl = TextEditingController();
+    final createdTitle = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: s.surfaceColor,
         title: Text(
-          isChannel ? 'Новый канал' : 'Новая группа',
+          isChannel ? 'Создать канал' : 'Создать группу',
           style: TextStyle(color: s.textColor),
         ),
         content: TextField(
-          controller: ctrl,
+          controller: nameCtrl,
           style: TextStyle(color: s.textColor),
           decoration: InputDecoration(
             hintText: isChannel ? 'Название канала' : 'Название группы',
@@ -1302,534 +2629,58 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: s.accentColor),
-            onPressed: () {
-              Navigator.pop(ctx);
-              _createGroupOrChannel(ctrl.text, isChannel);
-            },
+            onPressed: () => Navigator.pop(ctx, nameCtrl.text.trim()),
             child: const Text('Создать'),
           ),
         ],
       ),
     );
-  }
+    if (createdTitle == null || createdTitle.isEmpty) return;
 
-  List<WostChatSummary> get _filteredChats {
-    return chats.where((c) {
-      final filterOk = switch (selectedFilter) {
-        ChatFilter.all => true,
-        ChatFilter.personal => !c.isGroup && !c.isChannel,
-        ChatFilter.groups => c.isGroup,
-        ChatFilter.channels => c.isChannel,
-      };
-      final qOk = searchQuery.isEmpty ||
-          c.displayTitle.toLowerCase().contains(searchQuery.toLowerCase()) ||
-          c.lastMessage.toLowerCase().contains(searchQuery.toLowerCase()) ||
-          (c.otherUser?.username
-                  .toLowerCase()
-                  .contains(searchQuery.toLowerCase()) ??
-              false);
-      return filterOk && qOk;
-    }).toList();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.settings;
-    final list = _filteredChats;
-
-    return Scaffold(
-      backgroundColor: s.bgColor,
-      drawer: _buildDrawer(context, s),
-      appBar: AppBar(
-        backgroundColor: s.appBarColor,
-        title: isSearching
-            ? TextField(
-                controller: _searchCtrl,
-                autofocus: true,
-                style: const TextStyle(color: Colors.white, fontSize: 17),
-                decoration: const InputDecoration(
-                  hintText: 'Поиск по чатам...',
-                  hintStyle: TextStyle(color: Colors.white70),
-                  border: InputBorder.none,
-                ),
-                onChanged: (v) => setState(() => searchQuery = v),
-              )
-            : const Text(
-                'Wost',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 22,
-                  letterSpacing: 0.4,
-                ),
-              ),
-        actions: [
-          if (s.passcode != null && !isSearching)
-            IconButton(
-              icon: const Icon(Icons.lock_open_rounded),
-              onPressed: s.lockApp,
-            ),
-          IconButton(
-            icon: Icon(isSearching ? Icons.close : Icons.search_rounded),
-            onPressed: () {
-              setState(() {
-                isSearching = !isSearching;
-                if (!isSearching) {
-                  searchQuery = '';
-                  _searchCtrl.clear();
-                }
-              });
-            },
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Container(
-            height: 46,
-            color: s.appBarColor,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              children: [
-                _tab('Все чаты', ChatFilter.all),
-                _tab('Личные', ChatFilter.personal),
-                _tab('Группы', ChatFilter.groups),
-                _tab('Каналы', ChatFilter.channels),
-              ],
-            ),
-          ),
-          Expanded(
-            child: loading
-                ? const Center(child: CircularProgressIndicator())
-                : RefreshIndicator(
-                    onRefresh: _loadChats,
-                    child: list.isEmpty
-                        ? ListView(
-                            children: [
-                              const SizedBox(height: 110),
-                              Icon(Icons.forum_outlined,
-                                  size: 64, color: s.subTextColor),
-                              const SizedBox(height: 14),
-                              Text(
-                                'Чатов пока нет',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: s.textColor,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Нажми на карандаш внизу, чтобы найти\nлюдей по @юзернейму и начать чат',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: s.subTextColor),
-                              ),
-                            ],
-                          )
-                        : ListView.separated(
-                            itemCount: list.length,
-                            separatorBuilder: (_, __) => Divider(
-                              height: 1,
-                              indent: 78,
-                              color: s.dividerColor,
-                            ),
-                            itemBuilder: (_, i) => _chatTile(s, list[i]),
-                          ),
-                  ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: s.accentColor,
-        foregroundColor: Colors.white,
-        onPressed: () async {
-          final picked = await Navigator.push<WostProfile>(
-            context,
-            MaterialPageRoute(
-              builder: (_) => FindUsersScreen(settings: s),
-            ),
-          );
-          if (picked != null) {
-            await _openOrCreateDirectChat(picked);
-          }
-        },
-        child: const Icon(Icons.edit_rounded),
-      ),
-    );
-  }
-
-  Widget _tab(String label, ChatFilter filter) {
-    final active = selectedFilter == filter;
-    return GestureDetector(
-      onTap: () => setState(() => selectedFilter = filter),
-      child: Container(
-        margin: const EdgeInsets.only(right: 20),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: active ? Colors.white : Colors.transparent,
-              width: 3,
-            ),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? Colors.white : Colors.white70,
-            fontWeight: active ? FontWeight.bold : FontWeight.w500,
-            fontSize: 14,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _chatTile(WostSettings s, WostChatSummary chat) {
-    final online = chat.otherUser?.isOnline ?? false;
-    return InkWell(
-      onTap: () => _navigateToChat(chat),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            Stack(
-              children: [
-                Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: chat.avatarGradient,
-                    ),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    chat.avatarLetter,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                if (online)
-                  Positioned(
-                    right: 2,
-                    bottom: 2,
-                    child: Container(
-                      width: 14,
-                      height: 14,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF22C55E),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: s.bgColor, width: 2.2),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (chat.isGroup)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 5),
-                          child: Icon(Icons.group_rounded,
-                              size: 16, color: s.subTextColor),
-                        )
-                      else if (chat.isChannel)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 5),
-                          child: Icon(Icons.campaign_rounded,
-                              size: 16, color: s.subTextColor),
-                        ),
-                      Expanded(
-                        child: Text(
-                          chat.displayTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: s.textColor,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        chat.formattedTime,
-                        style: TextStyle(color: s.subTextColor, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          chat.lastMessage,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: s.subTextColor, fontSize: 14),
-                        ),
-                      ),
-                      if (chat.unreadCount > 0)
-                        Container(
-                          margin: const EdgeInsets.only(left: 8),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: s.accentColor,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            '${chat.unreadCount}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        )
-                      else if (chat.isSaved)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 6),
-                          child: Icon(Icons.push_pin_rounded,
-                              size: 16, color: s.subTextColor),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDrawer(BuildContext context, WostSettings s) {
-    final name = myProfile?.displayName ?? 'Загрузка...';
-    final uname = myProfile != null ? '@${myProfile!.username}' : '';
-    final email = myProfile?.email ?? supabase.auth.currentUser?.email ?? '';
-
-    return Drawer(
-      backgroundColor: s.bgColor,
-      child: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(18, 48, 16, 18),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [s.accentColor.withAlpha(220), s.appBarColor],
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    CircleAvatar(
-                      radius: 30,
-                      backgroundColor: Colors.white.withAlpha(45),
-                      child: Text(
-                        myProfile?.avatarLetter ?? 'W',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 26,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      icon: Icon(
-                        s.isLight
-                            ? Icons.dark_mode_rounded
-                            : Icons.light_mode_rounded,
-                        color: Colors.white,
-                      ),
-                      onPressed: () {
-                        s.updateAndSave(() {
-                          s.themeType = s.isLight
-                              ? WostThemeType.darkBlue
-                              : WostThemeType.light;
-                        });
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  name,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '$uname • $email',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              children: [
-                _drawerItem(s, Icons.person_search_rounded, 'Найти людей (@)',
-                    () async {
-                  Navigator.pop(context);
-                  final picked = await Navigator.push<WostProfile>(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => FindUsersScreen(settings: s)),
-                  );
-                  if (picked != null) await _openOrCreateDirectChat(picked);
-                }),
-                _drawerItem(s, Icons.bookmark_border_rounded, 'Избранное', () {
-                  Navigator.pop(context);
-                  _openSavedMessages();
-                }),
-                _drawerItem(s, Icons.group_add_outlined, 'Создать группу', () {
-                  Navigator.pop(context);
-                  _openCreateGroupDialog(isChannel: false);
-                }),
-                _drawerItem(s, Icons.campaign_outlined, 'Создать канал', () {
-                  Navigator.pop(context);
-                  _openCreateGroupDialog(isChannel: true);
-                }),
-                Divider(color: s.dividerColor),
-                _drawerItem(s, Icons.palette_outlined, 'Оформление', () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => AppearanceScreen(settings: s)),
-                  );
-                }),
-                _drawerItem(s, Icons.settings_outlined, 'Настройки', () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => SettingsScreen(
-                        settings: s,
-                        profile: myProfile,
-                        onProfileUpdated: _ensureMyProfile,
-                      ),
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: Text(
-              'Wost Messenger • v0.2 Online',
-              style: TextStyle(color: s.subTextColor, fontSize: 12),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _drawerItem(
-      WostSettings s, IconData icon, String title, VoidCallback onTap) {
-    return ListTile(
-      leading: Icon(icon, color: s.subTextColor),
-      title: Text(
-        title,
-        style: TextStyle(
-          color: s.textColor,
-          fontSize: 15,
-          fontWeight: FontWeight.w500,
-        ),
-      ),
-      onTap: onTap,
-    );
-  }
-}
-
-// ==========================================
-// ПОИСК РЕАЛЬНЫХ ПОЛЬЗОВАТЕЛЕЙ ПО @ЮЗЕРНЕЙМУ
-// ==========================================
-
-class FindUsersScreen extends StatefulWidget {
-  final WostSettings settings;
-  const FindUsersScreen({super.key, required this.settings});
-
-  @override
-  State<FindUsersScreen> createState() => _FindUsersScreenState();
-}
-
-class _FindUsersScreenState extends State<FindUsersScreen> {
-  final _ctrl = TextEditingController();
-  List<WostProfile> results = [];
-  bool loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _search('');
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _search(String query) async {
-    setState(() => loading = true);
     try {
-      final clean = query.trim().replaceAll('@', '');
-      final rows = clean.isEmpty
-          ? await supabase
-              .from('profiles')
-              .select()
-              .order('created_at', ascending: false)
-              .limit(30)
-          : await supabase
-              .from('profiles')
-              .select()
-              .or('username.ilike.%$clean%,display_name.ilike.%$clean%')
-              .limit(30);
-
-      if (!mounted) return;
-      setState(() {
-        results = (rows as List)
-            .map((e) => WostProfile.fromMap(e as JsonMap))
-            .toList();
-        loading = false;
+      final created = await supabase
+          .from('chats')
+          .insert({
+            'is_group': !isChannel,
+            'is_channel': isChannel,
+            'title': createdTitle,
+          })
+          .select()
+          .single();
+      await supabase.from('chat_members').insert({
+        'chat_id': created['id'],
+        'user_id': _myId,
+        'role': 'owner',
       });
-    } catch (_) {
-      if (mounted) setState(() => loading = false);
+      await supabase.from('messages').insert({
+        'chat_id': created['id'],
+        'sender_id': _myId,
+        'content': isChannel
+            ? 'Канал «$createdTitle» создан!'
+            : 'Группа «$createdTitle» создана!',
+      });
+      widget.onSelectGroupOrChannel(created);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Ошибка: $e')));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
-    final myId = supabase.auth.currentUser?.id;
+    final q = _ctrl.text.trim().toLowerCase().replaceAll('@', '');
+
+    final matchingChats = q.isEmpty
+        ? <WostChatSummary>[]
+        : widget.existingChats.where((c) {
+            final t = c.resolvedTitle(s).toLowerCase();
+            final u = c.otherUser?.username.toLowerCase() ?? '';
+            return t.contains(q) ||
+                u.contains(q) ||
+                c.lastMessage.toLowerCase().contains(q);
+          }).toList();
 
     return Scaffold(
       backgroundColor: s.bgColor,
@@ -1840,57 +2691,760 @@ class _FindUsersScreenState extends State<FindUsersScreen> {
           autofocus: true,
           style: const TextStyle(color: Colors.white, fontSize: 16),
           decoration: const InputDecoration(
-            hintText: 'Поиск по @юзернейму или имени...',
+            hintText: 'Поиск людей (@), чатов, каналов...',
             hintStyle: TextStyle(color: Colors.white70),
             border: InputBorder.none,
           ),
-          onChanged: _search,
+          onChanged: _onChanged,
+        ),
+        actions: [
+          if (_ctrl.text.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.close),
+              onPressed: () {
+                _ctrl.clear();
+                _runSearch('');
+              },
+            ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: s.accentColor,
+                    side: BorderSide(color: s.dividerColor),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16)),
+                  ),
+                  onPressed: () => _createGroupOrChannel(false),
+                  icon: const Icon(Icons.group_add_outlined, size: 18),
+                  label: const Text('Новая группа'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: s.accentColor,
+                    side: BorderSide(color: s.dividerColor),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16)),
+                  ),
+                  onPressed: () => _createGroupOrChannel(true),
+                  icon: const Icon(Icons.campaign_outlined, size: 18),
+                  label: const Text('Новый канал'),
+                ),
+              ),
+            ],
+          ),
+          if (matchingChats.isNotEmpty) ...[
+            _sectionLabel(s, 'МОИ ЧАТЫ'),
+            for (final c in matchingChats)
+              _searchTile(
+                s,
+                avatarUrl: c.resolvedAvatarUrl,
+                letter: c.avatarLetter(s),
+                gradient: c.avatarGradient,
+                title: c.resolvedTitle(s),
+                subtitle: c.lastMessage,
+                onTap: () => widget.onSelectChat(c),
+              ),
+          ],
+          _sectionLabel(s, 'ЛЮДИ В WOST'),
+          if (loading)
+            const Padding(
+              padding: EdgeInsets.all(20),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (foundUsers.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text('Пользователи не найдены',
+                  style: TextStyle(color: s.subTextColor)),
+            )
+          else
+            for (final u in foundUsers)
+              _searchTile(
+                s,
+                avatarUrl: u.avatarUrl,
+                letter: u.avatarLetter,
+                gradient: [s.accentColor, const Color(0xFF6366F1)],
+                title: u.id == _myId
+                    ? '${u.displayName} (Вы)'
+                    : s.resolveProfileName(u),
+                subtitle: '@${u.username} • ${u.statusText}',
+                onTap: () => widget.onSelectUser(u),
+              ),
+          if (!loading && foundGroups.isNotEmpty) ...[
+            _sectionLabel(s, 'ГРУППЫ И КАНАЛЫ'),
+            for (final g in foundGroups)
+              _searchTile(
+                s,
+                avatarUrl: g['avatar_url'] as String?,
+                letter: ((g['title'] ?? 'W').toString().isNotEmpty
+                    ? (g['title'] as String).characters.first.toUpperCase()
+                    : 'W'),
+                gradient: const [Color(0xFF10B981), Color(0xFF059669)],
+                title: (g['title'] ?? 'Чат') as String,
+                subtitle: g['is_channel'] == true ? 'Канал' : 'Группа',
+                onTap: () => widget.onSelectGroupOrChannel(g),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionLabel(WostSettings s, String text) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16, bottom: 8, left: 4),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: s.accentColor,
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 0.8,
         ),
       ),
-      body: loading
-          ? const Center(child: CircularProgressIndicator())
-          : results.isEmpty
-              ? Center(
-                  child: Text(
-                    'Никого не найдено',
-                    style: TextStyle(color: s.subTextColor, fontSize: 16),
-                  ),
-                )
-              : ListView.separated(
-                  itemCount: results.length,
-                  separatorBuilder: (_, __) =>
-                      Divider(height: 1, indent: 74, color: s.dividerColor),
-                  itemBuilder: (_, i) {
-                    final u = results[i];
-                    final isMe = u.id == myId;
-                    return ListTile(
-                      leading: CircleAvatar(
-                        radius: 24,
-                        backgroundColor: s.accentColor,
-                        child: Text(
-                          u.avatarLetter,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                          ),
-                        ),
-                      ),
-                      title: Text(
-                        isMe ? '${u.displayName} (Вы)' : u.displayName,
+    );
+  }
+
+  Widget _searchTile(
+    WostSettings s, {
+    required String? avatarUrl,
+    required String letter,
+    required List<Color> gradient,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: s.surfaceColor,
+        shape: StadiumBorder(side: BorderSide(color: s.dividerColor)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(7, 7, 16, 7),
+            child: Row(
+              children: [
+                WostAvatar(
+                  imageUrl: avatarUrl,
+                  letter: letter,
+                  size: 44,
+                  gradient: gradient,
+                  borderBgColor: s.surfaceColor,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: s.textColor,
+                          fontSize: 15,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      subtitle: Text(
-                        '@${u.username} • ${u.statusText}',
-                        style: TextStyle(color: s.subTextColor, fontSize: 13),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: s.subTextColor, fontSize: 12.5),
                       ),
-                      onTap: () => Navigator.pop(context, u),
-                    );
-                  },
+                    ],
+                  ),
                 ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ==========================================
+// ПРОФИЛЬ ПОЛЬЗОВАТЕЛЯ (С ЗАГРУЗКОЙ АВАТАРКИ)
+// ==========================================
+
+class ProfileScreen extends StatefulWidget {
+  final WostSettings settings;
+  final WostProfile? profile;
+  final Future<void> Function() onProfileUpdated;
+  final VoidCallback onOpenSaved;
+
+  const ProfileScreen({
+    super.key,
+    required this.settings,
+    required this.profile,
+    required this.onProfileUpdated,
+    required this.onOpenSaved,
+  });
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  WostProfile? currentProfile;
+  bool uploadingAvatar = false;
+
+  @override
+  void initState() {
+    super.initState();
+    currentProfile = widget.profile;
+  }
+
+  Future<void> _pickAndUploadAvatar() async {
+    final p = currentProfile;
+    if (p == null) return;
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 600,
+        imageQuality: 82,
+      );
+      if (picked == null) return;
+
+      setState(() => uploadingAvatar = true);
+      final Uint8List bytes = await picked.readAsBytes();
+      final ext = picked.name.contains('.')
+          ? picked.name.split('.').last.toLowerCase()
+          : 'jpg';
+      final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
+      final path =
+          'avatars/${p.id}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+      await supabase.storage.from('wost_media').uploadBinary(
+            path,
+            bytes,
+            fileOptions: FileOptions(contentType: mime),
+          );
+
+      final url = supabase.storage.from('wost_media').getPublicUrl(path);
+      await supabase
+          .from('profiles')
+          .update({'avatar_url': url}).eq('id', p.id);
+
+      await widget.onProfileUpdated();
+      final fresh = await supabase
+          .from('profiles')
+          .select()
+          .eq('id', p.id)
+          .maybeSingle();
+
+      final JsonMap? freshData = fresh;
+      if (freshData != null && mounted) {
+        setState(() => currentProfile = WostProfile.fromMap(freshData));
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Аватарка обновлена!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось загрузить фото: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => uploadingAvatar = false);
+    }
+  }
+
+  void _editProfileDialog() {
+    final s = widget.settings;
+    final p = currentProfile;
+    if (p == null) return;
+
+    final nameCtrl = TextEditingController(text: p.displayName);
+    final unameCtrl = TextEditingController(text: p.username);
+    final bioCtrl = TextEditingController(text: p.bio);
+    String? err;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          backgroundColor: s.surfaceColor,
+          title: Text('Изменить профиль', style: TextStyle(color: s.textColor)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _field(s, nameCtrl, 'Имя'),
+                const SizedBox(height: 10),
+                _field(s, unameCtrl, 'Юзернейм (без @)'),
+                const SizedBox(height: 10),
+                _field(s, bioCtrl, 'О себе'),
+                if (err != null) ...[
+                  const SizedBox(height: 10),
+                  Text(err!, style: const TextStyle(color: Colors.redAccent)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: s.accentColor),
+              onPressed: () async {
+                final newName = nameCtrl.text.trim();
+                final newUname =
+                    unameCtrl.text.trim().replaceAll('@', '').toLowerCase();
+                final newBio = bioCtrl.text.trim();
+
+                if (newName.length < 2) {
+                  setModalState(() => err = 'Имя слишком короткое');
+                  return;
+                }
+                if (!RegExp(r'^[a-z0-9_]{3,24}$').hasMatch(newUname)) {
+                  setModalState(
+                      () => err = 'Юзернейм: 3-24 символа (a-z, 0-9, _)');
+                  return;
+                }
+
+                try {
+                  if (newUname != p.username.toLowerCase()) {
+                    final free = await supabase.rpc(
+                      'is_username_available',
+                      params: {'uname': newUname},
+                    );
+                    if (free != true) {
+                      setModalState(
+                          () => err = 'Юзернейм @$newUname уже занят!');
+                      return;
+                    }
+                  }
+
+                  await supabase.from('profiles').update({
+                    'display_name': newName,
+                    'username': newUname,
+                    'bio': newBio,
+                  }).eq('id', p.id);
+
+                  await widget.onProfileUpdated();
+                  final fresh = await supabase
+                      .from('profiles')
+                      .select()
+                      .eq('id', p.id)
+                      .maybeSingle();
+
+                  final JsonMap? freshData = fresh;
+                  if (freshData != null && mounted) {
+                    setState(
+                        () => currentProfile = WostProfile.fromMap(freshData));
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx);
+                } catch (e) {
+                  setModalState(() => err = 'Ошибка: $e');
+                }
+              },
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _field(WostSettings s, TextEditingController ctrl, String label) {
+    return TextField(
+      controller: ctrl,
+      style: TextStyle(color: s.textColor),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(color: s.subTextColor),
+        filled: true,
+        fillColor: s.bgColor,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide.none,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    final p = currentProfile;
+
+    return Scaffold(
+      backgroundColor: s.bgColor,
+      appBar: AppBar(
+        backgroundColor: s.appBarColor,
+        title: const Text('Мой профиль'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_rounded),
+            onPressed: _editProfileDialog,
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Center(
+            child: GestureDetector(
+              onTap: uploadingAvatar ? null : _pickAndUploadAvatar,
+              child: Stack(
+                children: [
+                  WostAvatar(
+                    imageUrl: p?.avatarUrl,
+                    letter: p?.avatarLetter ?? 'W',
+                    size: 112,
+                    gradient: [s.accentColor, const Color(0xFF6366F1)],
+                    borderBgColor: s.bgColor,
+                  ),
+                  Positioned(
+                    right: 2,
+                    bottom: 2,
+                    child: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: s.accentColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: s.bgColor, width: 2.5),
+                      ),
+                      child: uploadingAvatar
+                          ? const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.camera_alt_rounded,
+                              color: Colors.white, size: 18),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            p?.displayName ?? 'Профиль',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: s.textColor,
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Нажми на фото, чтобы поменять аватарку',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: s.subTextColor, fontSize: 12.5),
+          ),
+          const SizedBox(height: 22),
+          Container(
+            decoration: BoxDecoration(
+              color: s.surfaceColor,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(Icons.alternate_email_rounded,
+                      color: s.accentColor),
+                  title: Text(
+                    p != null ? '@${p.username}' : '',
+                    style: TextStyle(
+                        color: s.textColor, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text('Юзернейм',
+                      style: TextStyle(color: s.subTextColor)),
+                ),
+                Divider(height: 1, color: s.dividerColor),
+                ListTile(
+                  leading: Icon(Icons.email_outlined, color: s.accentColor),
+                  title: Text(p?.email ?? '',
+                      style: TextStyle(color: s.textColor)),
+                  subtitle:
+                      Text('Почта', style: TextStyle(color: s.subTextColor)),
+                ),
+                Divider(height: 1, color: s.dividerColor),
+                ListTile(
+                  leading:
+                      Icon(Icons.info_outline_rounded, color: s.accentColor),
+                  title: Text(
+                    (p?.bio.isNotEmpty ?? false) ? p!.bio : 'Не указано',
+                    style: TextStyle(color: s.textColor),
+                  ),
+                  subtitle:
+                      Text('О себе', style: TextStyle(color: s.subTextColor)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 50,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: s.accentColor,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onOpenSaved();
+              },
+              icon: const Icon(Icons.bookmark_rounded),
+              label: const Text('Открыть Избранное'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ==========================================
+// УПРАВЛЕНИЕ ПАПКАМИ ЧАТОВ
+// ==========================================
+
+class ManageFoldersScreen extends StatefulWidget {
+  final WostSettings settings;
+  final List<WostChatSummary> allChats;
+
+  const ManageFoldersScreen({
+    super.key,
+    required this.settings,
+    required this.allChats,
+  });
+
+  @override
+  State<ManageFoldersScreen> createState() => _ManageFoldersScreenState();
+}
+
+class _ManageFoldersScreenState extends State<ManageFoldersScreen> {
+  void _createFolderDialog() {
+    final s = widget.settings;
+    final nameCtrl = TextEditingController();
+    WostFolderKind kind = WostFolderKind.custom;
+    final Set<String> pickedIds = {};
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          backgroundColor: s.surfaceColor,
+          title: Text('Новая папка', style: TextStyle(color: s.textColor)),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    style: TextStyle(color: s.textColor),
+                    decoration: InputDecoration(
+                      hintText: 'Название папки (например, Друзья)',
+                      hintStyle: TextStyle(color: s.subTextColor),
+                      filled: true,
+                      fillColor: s.bgColor,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _kindChip('Свой список', WostFolderKind.custom, kind,
+                          (k) => setModalState(() => kind = k)),
+                      _kindChip('Все', WostFolderKind.all, kind,
+                          (k) => setModalState(() => kind = k)),
+                      _kindChip('Личные', WostFolderKind.personal, kind,
+                          (k) => setModalState(() => kind = k)),
+                      _kindChip('Группы', WostFolderKind.groups, kind,
+                          (k) => setModalState(() => kind = k)),
+                      _kindChip('Каналы', WostFolderKind.channels, kind,
+                          (k) => setModalState(() => kind = k)),
+                    ],
+                  ),
+                  if (kind == WostFolderKind.custom &&
+                      widget.allChats.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text('Выбери чаты:',
+                        style:
+                            TextStyle(color: s.subTextColor, fontSize: 12.5)),
+                    const SizedBox(height: 6),
+                    for (final c in widget.allChats)
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(c.resolvedTitle(s),
+                            style: TextStyle(color: s.textColor, fontSize: 14)),
+                        value: pickedIds.contains(c.id),
+                        onChanged: (v) {
+                          setModalState(() {
+                            if (v == true) {
+                              pickedIds.add(c.id);
+                            } else {
+                              pickedIds.remove(c.id);
+                            }
+                          });
+                        },
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: s.accentColor),
+              onPressed: () {
+                if (nameCtrl.text.trim().isNotEmpty) {
+                  s.addFolder(
+                    nameCtrl.text.trim(),
+                    kind,
+                    chatIds: pickedIds.toList(),
+                  );
+                  Navigator.pop(ctx);
+                }
+              },
+              child: const Text('Добавить'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _kindChip(
+    String label,
+    WostFolderKind val,
+    WostFolderKind current,
+    ValueChanged<WostFolderKind> onPick,
+  ) {
+    final s = widget.settings;
+    final active = val == current;
+    return ChoiceChip(
+      label: Text(label),
+      selected: active,
+      selectedColor: s.accentColor,
+      backgroundColor: s.bgColor,
+      labelStyle:
+          TextStyle(color: active ? Colors.white : s.textColor, fontSize: 12),
+      onSelected: (_) => onPick(val),
+    );
+  }
+
+  String _kindLabel(WostFolderKind kind) {
+    switch (kind) {
+      case WostFolderKind.all:
+        return 'Все чаты';
+      case WostFolderKind.personal:
+        return 'Только личные';
+      case WostFolderKind.groups:
+        return 'Только группы';
+      case WostFolderKind.channels:
+        return 'Только каналы';
+      case WostFolderKind.custom:
+        return 'Выбранные чаты';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.settings,
+      builder: (context, _) {
+        final s = widget.settings;
+        return Scaffold(
+          backgroundColor: s.bgColor,
+          appBar: AppBar(
+            backgroundColor: s.appBarColor,
+            title: const Text('Папки с чатами'),
+          ),
+          floatingActionButton: FloatingActionButton.extended(
+            backgroundColor: s.accentColor,
+            foregroundColor: Colors.white,
+            onPressed: _createFolderDialog,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Добавить папку'),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: s.surfaceColor,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(
+                  s.folders.isEmpty
+                      ? 'Все папки удалены — зона папок скрыта с главного экрана. Нажми «Добавить папку», чтобы вернуть её.'
+                      : 'Добавляй сколько угодно папок. Если удалить все — зона папок полностью исчезнет с главного экрана.',
+                  style: TextStyle(color: s.subTextColor, fontSize: 13),
+                ),
+              ),
+              const SizedBox(height: 14),
+              for (final f in s.folders)
+                Card(
+                  color: s.surfaceColor,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16)),
+                  child: ListTile(
+                    leading: Icon(Icons.folder_rounded, color: s.accentColor),
+                    title: Text(
+                      f.name,
+                      style: TextStyle(
+                          color: s.textColor, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      f.kind == WostFolderKind.custom
+                          ? '${_kindLabel(f.kind)} (${f.chatIds.length})'
+                          : _kindLabel(f.kind),
+                      style: TextStyle(color: s.subTextColor, fontSize: 12.5),
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded,
+                          color: Colors.redAccent),
+                      onPressed: () => s.removeFolder(f.id),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -2027,31 +3581,6 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  Future<void> _addMemberToGroup() async {
-    final picked = await Navigator.push<WostProfile>(
-      context,
-      MaterialPageRoute(
-          builder: (_) => FindUsersScreen(settings: widget.settings)),
-    );
-    if (picked == null) return;
-    try {
-      await supabase.from('chat_members').upsert({
-        'chat_id': widget.chat.id,
-        'user_id': picked.id,
-        'role': 'member',
-      });
-      await _loadMembers();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${picked.displayName} добавлен(а) в чат')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Ошибка: $e')));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
@@ -2071,22 +3600,12 @@ class _ChatScreenState extends State<ChatScreen> {
         titleSpacing: 0,
         title: Row(
           children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(colors: chat.avatarGradient),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                chat.avatarLetter,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 17,
-                ),
-              ),
+            WostAvatar(
+              imageUrl: chat.resolvedAvatarUrl,
+              letter: chat.avatarLetter(s),
+              size: 40,
+              gradient: chat.avatarGradient,
+              borderBgColor: s.appBarColor,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -2094,7 +3613,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    chat.displayTitle,
+                    chat.resolvedTitle(s),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -2109,14 +3628,6 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
-        actions: [
-          if (chat.isGroup || chat.isChannel)
-            IconButton(
-              icon: const Icon(Icons.person_add_alt_1_rounded),
-              tooltip: 'Добавить участника',
-              onPressed: _addMemberToGroup,
-            ),
-        ],
       ),
       body: Container(
         decoration: s.getChatBackgroundDecoration(),
@@ -2145,7 +3656,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             horizontal: 16, vertical: 10),
                         decoration: BoxDecoration(
                           color: s.surfaceColor.withAlpha(200),
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(16),
                         ),
                         child: Text(
                           'Сообщений пока нет — напиши первым!',
@@ -2288,9 +3799,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                   itemCount: _emojis.length,
                   itemBuilder: (_, i) => GestureDetector(
-                    onTap: () {
-                      _inputCtrl.text += _emojis[i];
-                    },
+                    onTap: () => _inputCtrl.text += _emojis[i],
                     child: Center(
                       child: Text(_emojis[i],
                           style: const TextStyle(fontSize: 25)),
@@ -2307,7 +3816,9 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _bubble(WostSettings s, WostMessage msg, WostMessage? replied) {
     final isMe = msg.senderId == _myId;
     final r = s.bubbleRadius;
-    final senderName = _membersMap[msg.senderId]?.displayName;
+    final sender = _membersMap[msg.senderId];
+    final senderName =
+        sender != null ? s.resolveProfileName(sender) : null;
 
     return GestureDetector(
       onLongPress: () {
@@ -2469,7 +3980,173 @@ class _ChatScreenState extends State<ChatScreen> {
 }
 
 // ==========================================
-// ЭКРАН БЛОКИРОВКИ КОД-ПАРОЛЕМ
+// НАСТРОЙКИ
+// ==========================================
+
+class SettingsScreen extends StatelessWidget {
+  final WostSettings settings;
+  final WostProfile? profile;
+  final List<WostChatSummary> allChats;
+  final Future<void> Function() onProfileUpdated;
+
+  const SettingsScreen({
+    super.key,
+    required this.settings,
+    required this.profile,
+    required this.allChats,
+    required this.onProfileUpdated,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: settings,
+      builder: (context, _) {
+        final s = settings;
+        return Scaffold(
+          backgroundColor: s.bgColor,
+          appBar: AppBar(
+            backgroundColor: s.appBarColor,
+            title: const Text('Настройки'),
+          ),
+          body: ListView(
+            children: [
+              const SizedBox(height: 8),
+              _section(s, 'ОСНОВНЫЕ'),
+              _tile(
+                s,
+                Icons.folder_rounded,
+                const Color(0xFF0EA5E9),
+                'Папки с чатами',
+                s.folders.isEmpty
+                    ? 'Скрыты (0 папок)'
+                    : 'Активно папок: ${s.folders.length}',
+                () => Navigator.push(
+                  context,
+                  WostPageRoute(
+                    page: ManageFoldersScreen(
+                      settings: s,
+                      allChats: allChats,
+                    ),
+                  ),
+                ),
+              ),
+              _tile(
+                s,
+                Icons.palette_rounded,
+                const Color(0xFF8B5CF6),
+                'Оформление',
+                'Темы, цвета акцентов, обои и шрифт',
+                () => Navigator.push(
+                  context,
+                  WostPageRoute(page: AppearanceScreen(settings: s)),
+                ),
+              ),
+              _tile(
+                s,
+                Icons.notifications_rounded,
+                const Color(0xFFEF4444),
+                'Уведомления и звуки',
+                s.notificationsEnabled ? 'Включены' : 'Выключены',
+                () => Navigator.push(
+                  context,
+                  WostPageRoute(page: NotificationsScreen(settings: s)),
+                ),
+              ),
+              _tile(
+                s,
+                Icons.lock_rounded,
+                const Color(0xFF10B981),
+                'Конфиденциальность',
+                s.passcode != null
+                    ? 'Код-пароль активен'
+                    : 'Приватность и безопасность',
+                () => Navigator.push(
+                  context,
+                  WostPageRoute(page: PrivacyScreen(settings: s)),
+                ),
+              ),
+              _tile(
+                s,
+                Icons.storage_rounded,
+                const Color(0xFF3B82F6),
+                'Данные и память',
+                'Кэш: ${s.cacheSizeMb} МБ',
+                () => Navigator.push(
+                  context,
+                  WostPageRoute(page: DataStorageScreen(settings: s)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _section(s, 'АККАУНТ'),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0x33EF4444),
+                  child: Icon(Icons.logout_rounded, color: Colors.redAccent),
+                ),
+                title: const Text(
+                  'Выйти из аккаунта',
+                  style: TextStyle(
+                      color: Colors.redAccent, fontWeight: FontWeight.w600),
+                ),
+                onTap: () async {
+                  await supabase.auth.signOut();
+                  if (context.mounted) {
+                    Navigator.of(context).popUntil((route) => route.isFirst);
+                  }
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _section(WostSettings s, String text) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: s.accentColor,
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 0.8,
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(
+    WostSettings s,
+    IconData icon,
+    Color bg,
+    String title,
+    String subtitle,
+    VoidCallback onTap,
+  ) {
+    return ListTile(
+      leading: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(icon, color: Colors.white, size: 21),
+      ),
+      title: Text(title,
+          style: TextStyle(color: s.textColor, fontWeight: FontWeight.w500)),
+      subtitle: Text(subtitle, style: TextStyle(color: s.subTextColor)),
+      trailing: Icon(Icons.chevron_right_rounded, color: s.subTextColor),
+      onTap: onTap,
+    );
+  }
+}
+
+// ==========================================
+// ЭКРАН БЛОКИРОВКИ, ОФОРМЛЕНИЕ, УВЕДОМЛЕНИЯ, ПРИВАТНОСТЬ, ДАННЫЕ
 // ==========================================
 
 class PasscodeLockScreen extends StatefulWidget {
@@ -2592,342 +4269,6 @@ class _PasscodeLockScreenState extends State<PasscodeLockScreen> {
   }
 }
 
-// ==========================================
-// НАСТРОЙКИ И РЕДАКТИРОВАНИЕ ПРОФИЛЯ В БД
-// ==========================================
-
-class SettingsScreen extends StatefulWidget {
-  final WostSettings settings;
-  final WostProfile? profile;
-  final Future<void> Function() onProfileUpdated;
-
-  const SettingsScreen({
-    super.key,
-    required this.settings,
-    required this.profile,
-    required this.onProfileUpdated,
-  });
-
-  @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
-}
-
-class _SettingsScreenState extends State<SettingsScreen> {
-  WostProfile? currentProfile;
-
-  @override
-  void initState() {
-    super.initState();
-    currentProfile = widget.profile;
-  }
-
-  void _editProfileDialog() {
-    final s = widget.settings;
-    final p = currentProfile;
-    if (p == null) return;
-
-    final nameCtrl = TextEditingController(text: p.displayName);
-    final unameCtrl = TextEditingController(text: p.username);
-    final bioCtrl = TextEditingController(text: p.bio);
-    String? err;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          backgroundColor: s.surfaceColor,
-          title: Text('Редактировать профиль',
-              style: TextStyle(color: s.textColor)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _field(s, nameCtrl, 'Имя'),
-                const SizedBox(height: 10),
-                _field(s, unameCtrl, 'Юзернейм (без @)'),
-                const SizedBox(height: 10),
-                _field(s, bioCtrl, 'О себе'),
-                if (err != null) ...[
-                  const SizedBox(height: 10),
-                  Text(err!, style: const TextStyle(color: Colors.redAccent)),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: s.accentColor),
-              onPressed: () async {
-                final newName = nameCtrl.text.trim();
-                final newUname =
-                    unameCtrl.text.trim().replaceAll('@', '').toLowerCase();
-                final newBio = bioCtrl.text.trim();
-
-                if (newName.length < 2) {
-                  setModalState(() => err = 'Имя слишком короткое');
-                  return;
-                }
-                if (!RegExp(r'^[a-z0-9_]{3,24}$').hasMatch(newUname)) {
-                  setModalState(
-                      () => err = 'Юзернейм: 3-24 символа (a-z, 0-9, _)');
-                  return;
-                }
-
-                try {
-                  if (newUname != p.username.toLowerCase()) {
-                    final free = await supabase.rpc(
-                      'is_username_available',
-                      params: {'uname': newUname},
-                    );
-                    if (free != true) {
-                      setModalState(
-                          () => err = 'Юзернейм @$newUname уже занят!');
-                      return;
-                    }
-                  }
-
-                  await supabase.from('profiles').update({
-                    'display_name': newName,
-                    'username': newUname,
-                    'bio': newBio,
-                  }).eq('id', p.id);
-
-                  await widget.onProfileUpdated();
-                  final fresh = await supabase
-                      .from('profiles')
-                      .select()
-                      .eq('id', p.id)
-                      .maybeSingle();
-
-                  if (fresh != null && mounted) {
-                    setState(() => currentProfile = WostProfile.fromMap(fresh));
-                  }
-                  if (ctx.mounted) Navigator.pop(ctx);
-                } catch (e) {
-                  setModalState(() => err = 'Ошибка сохранения: $e');
-                }
-              },
-              child: const Text('Сохранить'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _field(WostSettings s, TextEditingController ctrl, String label) {
-    return TextField(
-      controller: ctrl,
-      style: TextStyle(color: s.textColor),
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle: TextStyle(color: s.subTextColor),
-        filled: true,
-        fillColor: s.bgColor,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: widget.settings,
-      builder: (context, _) {
-        final s = widget.settings;
-        final p = currentProfile;
-        return Scaffold(
-          backgroundColor: s.bgColor,
-          appBar: AppBar(
-            backgroundColor: s.appBarColor,
-            title: const Text('Настройки'),
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.edit_rounded),
-                onPressed: _editProfileDialog,
-              ),
-            ],
-          ),
-          body: ListView(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                color: s.surfaceColor,
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 32,
-                      backgroundColor: s.accentColor,
-                      child: Text(
-                        p?.avatarLetter ?? 'W',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 28,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            p?.displayName ?? 'Профиль',
-                            style: TextStyle(
-                              color: s.textColor,
-                              fontSize: 19,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            p != null ? '@${p.username} • ${p.email}' : '',
-                            style:
-                                TextStyle(color: s.accentColor, fontSize: 13),
-                          ),
-                          if (p != null && p.bio.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(p.bio,
-                                style: TextStyle(
-                                    color: s.subTextColor, fontSize: 13)),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              _section(s, 'ОСНОВНЫЕ'),
-              _tile(
-                s,
-                Icons.palette_rounded,
-                const Color(0xFF8B5CF6),
-                'Оформление',
-                'Темы, цвета акцентов, обои и шрифт',
-                () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => AppearanceScreen(settings: s)),
-                ),
-              ),
-              _tile(
-                s,
-                Icons.notifications_rounded,
-                const Color(0xFFEF4444),
-                'Уведомления и звуки',
-                s.notificationsEnabled ? 'Включены' : 'Выключены',
-                () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => NotificationsScreen(settings: s)),
-                ),
-              ),
-              _tile(
-                s,
-                Icons.lock_rounded,
-                const Color(0xFF10B981),
-                'Конфиденциальность',
-                s.passcode != null
-                    ? 'Код-пароль активен'
-                    : 'Приватность и безопасность',
-                () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => PrivacyScreen(settings: s)),
-                ),
-              ),
-              _tile(
-                s,
-                Icons.storage_rounded,
-                const Color(0xFF3B82F6),
-                'Данные и память',
-                'Кэш: ${s.cacheSizeMb} МБ',
-                () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => DataStorageScreen(settings: s)),
-                ),
-              ),
-              const SizedBox(height: 10),
-              _section(s, 'АККАУНТ'),
-              ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0x33EF4444),
-                  child: Icon(Icons.logout_rounded, color: Colors.redAccent),
-                ),
-                title: const Text(
-                  'Выйти из аккаунта',
-                  style: TextStyle(
-                      color: Colors.redAccent, fontWeight: FontWeight.w600),
-                ),
-                onTap: () async {
-                  await supabase.auth.signOut();
-                  if (context.mounted) {
-                    Navigator.of(context).popUntil((route) => route.isFirst);
-                  }
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _section(WostSettings s, String text) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: s.accentColor,
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 0.8,
-        ),
-      ),
-    );
-  }
-
-  Widget _tile(
-    WostSettings s,
-    IconData icon,
-    Color bg,
-    String title,
-    String subtitle,
-    VoidCallback onTap,
-  ) {
-    return ListTile(
-      leading: Container(
-        width: 38,
-        height: 38,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, color: Colors.white, size: 21),
-      ),
-      title: Text(title,
-          style: TextStyle(color: s.textColor, fontWeight: FontWeight.w500)),
-      subtitle: Text(subtitle, style: TextStyle(color: s.subTextColor)),
-      trailing: Icon(Icons.chevron_right_rounded, color: s.subTextColor),
-      onTap: onTap,
-    );
-  }
-}
-
-// ==========================================
-// ОФОРМЛЕНИЕ (СОХРАНЯЕТСЯ НА УСТРОЙСТВЕ)
-// ==========================================
-
 class AppearanceScreen extends StatelessWidget {
   final WostSettings settings;
   const AppearanceScreen({super.key, required this.settings});
@@ -2969,7 +4310,7 @@ class AppearanceScreen extends StatelessWidget {
                             ),
                           ),
                           child: Text(
-                            'Wost v0.2 уже онлайн!',
+                            'Новый дизайн Wost v0.3!',
                             style: TextStyle(
                                 color: s.textColor, fontSize: s.fontSize),
                           ),
@@ -2991,7 +4332,7 @@ class AppearanceScreen extends StatelessWidget {
                             ),
                           ),
                           child: Text(
-                            'И все настройки сохраняются 🔥',
+                            'Всё плавно и по твоему эскизу 🔥',
                             style: TextStyle(
                                 color: Colors.white, fontSize: s.fontSize),
                           ),
@@ -3161,10 +4502,6 @@ class AppearanceScreen extends StatelessWidget {
     );
   }
 }
-
-// ==========================================
-// УВЕДОМЛЕНИЯ, ПРИВАТНОСТЬ, ДАННЫЕ
-// ==========================================
 
 class NotificationsScreen extends StatelessWidget {
   final WostSettings settings;
