@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+typedef JsonList = List<JsonMap>;
+
 const String kSupabaseUrl = 'https://alqrlbtyrnldjfyjxbxn.supabase.co';
 const String kSupabaseKey = 'sb_publishable_gE-skOXHu_u7qzx8bpkO2g_4JwvhPih';
 
@@ -45,7 +48,7 @@ class WostProfile {
     this.lastSeen,
   });
 
-  factory WostProfile.fromMap(Map<String, dynamic> map) {
+  factory WostProfile.fromMap(JsonMap map) {
     return WostProfile(
       id: map['id'] as String,
       email: (map['email'] ?? '') as String,
@@ -58,8 +61,9 @@ class WostProfile {
     );
   }
 
-  String get avatarLetter =>
-      displayName.trim().isNotEmpty ? displayName.trim().characters.first.toUpperCase() : '?';
+  String get avatarLetter => displayName.trim().isNotEmpty
+      ? displayName.trim().characters.first.toUpperCase()
+      : '?';
 
   bool get isOnline {
     if (lastSeen == null) return false;
@@ -164,7 +168,7 @@ class WostMessage {
     required this.createdAt,
   });
 
-  factory WostMessage.fromMap(Map<String, dynamic> map) {
+  factory WostMessage.fromMap(JsonMap map) {
     return WostMessage(
       id: map['id'] as String,
       chatId: map['chat_id'] as String,
@@ -212,12 +216,12 @@ class WostSettings extends ChangeNotifier {
   double cacheSizeMb = 12.4;
 
   final List<Color> accentPalette = const [
-    Color(0xFF3390EC), // Синий Wost
-    Color(0xFF8B5CF6), // Неоновый фиолетовый
-    Color(0xFF10B981), // Изумрудный
-    Color(0xFFEC4899), // Розовый
-    Color(0xFFF59E0B), // Янтарный
-    Color(0xFFEF4444), // Алый
+    Color(0xFF3390EC),
+    Color(0xFF8B5CF6),
+    Color(0xFF10B981),
+    Color(0xFFEC4899),
+    Color(0xFFF59E0B),
+    Color(0xFFEF4444),
   ];
 
   final List<String> wallpaperNames = const [
@@ -233,7 +237,8 @@ class WostSettings extends ChangeNotifier {
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final tIdx = prefs.getInt('themeType') ?? 0;
-    themeType = WostThemeType.values[tIdx.clamp(0, WostThemeType.values.length - 1)];
+    themeType =
+        WostThemeType.values[tIdx.clamp(0, WostThemeType.values.length - 1)];
     accentIndex = prefs.getInt('accentIndex') ?? 0;
     fontSize = prefs.getDouble('fontSize') ?? 15.0;
     bubbleRadius = prefs.getDouble('bubbleRadius') ?? 18.0;
@@ -309,7 +314,6 @@ class WostSettings extends ChangeNotifier {
     return false;
   }
 
-  // Цвета темы
   bool get isLight => themeType == WostThemeType.light;
 
   Color get bgColor {
@@ -620,7 +624,6 @@ class _AuthScreenState extends State<AuthScreen> {
           'bio': 'Новый пользователь Wost',
         });
 
-        // Создаём облачный чат «Избранное»
         final savedChat = await supabase
             .from('chats')
             .insert({
@@ -640,7 +643,8 @@ class _AuthScreenState extends State<AuthScreen> {
         await supabase.from('messages').insert({
           'chat_id': savedChat['id'],
           'sender_id': user.id,
-          'content': 'Добро пожаловать в Wost, $name! Это твоё облачное Избранное.',
+          'content':
+              'Добро пожаловать в Wost, $name! Это твоё облачное Избранное.',
         });
       } else {
         await supabase.auth.signInWithPassword(
@@ -652,7 +656,8 @@ class _AuthScreenState extends State<AuthScreen> {
       setState(() => errorMessage = _translateAuthError(e.message));
     } on PostgrestException catch (e) {
       if (e.code == '23505') {
-        setState(() => errorMessage = 'Этот юзернейм уже занят! Попробуй другой.');
+        setState(
+            () => errorMessage = 'Этот юзернейм уже занят! Попробуй другой.');
       } else {
         setState(() => errorMessage = 'Ошибка базы: ${e.message}');
       }
@@ -666,9 +671,13 @@ class _AuthScreenState extends State<AuthScreen> {
   String _translateAuthError(String msg) {
     final low = msg.toLowerCase();
     if (low.contains('invalid login')) return 'Неверная почта или пароль';
-    if (low.contains('already registered')) return 'Эта почта уже зарегистрирована — перейди во «Вход»';
+    if (low.contains('already registered')) {
+      return 'Эта почта уже зарегистрирована — перейди во «Вход»';
+    }
     if (low.contains('email not confirmed')) return 'Почта не подтверждена';
-    if (low.contains('rate limit')) return 'Слишком много попыток, подожди минуту';
+    if (low.contains('rate limit')) {
+      return 'Слишком много попыток, подожди минуту';
+    }
     return msg;
   }
 
@@ -798,7 +807,8 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     child: Text(
                       errorMessage!,
-                      style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+                      style:
+                          const TextStyle(color: Colors.redAccent, fontSize: 13),
                     ),
                   ),
                 ],
@@ -966,10 +976,10 @@ class _HomeScreenState extends State<HomeScreen> {
         final user = supabase.auth.currentUser!;
         final meta = user.userMetadata ?? {};
         final fallbackName = (meta['display_name'] ?? 'Пользователь').toString();
-        final fallbackUname = (meta['username'] ??
-                'user_${_myId.substring(0, 6)}')
-            .toString()
-            .toLowerCase();
+        final fallbackUname =
+            (meta['username'] ?? 'user_${_myId.substring(0, 6)}')
+                .toString()
+                .toLowerCase();
         await supabase.from('profiles').upsert({
           'id': _myId,
           'email': user.email ?? '',
@@ -985,7 +995,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       if (row != null && mounted) {
-        setState(() => myProfile = WostProfile.fromMap(row!));
+        setState(() => myProfile = WostProfile.fromMap(row));
       }
       _pingOnline();
     } catch (_) {}
@@ -1045,16 +1055,18 @@ class _HomeScreenState extends State<HomeScreen> {
           .order('created_at', ascending: false)
           .limit(300);
 
-      final Map<String, List>> membersByChat = {};
+      final Map<String, JsonList> membersByChat = {};
       for (final row in (allMembersRows as List)) {
         final cid = row['chat_id'] as String;
-        membersByChat.putIfAbsent(cid, () => []).add(row as Map<String, dynamic>);
+        membersByChat
+            .putIfAbsent(cid, () => <JsonMap>[])
+            .add(row as JsonMap);
       }
 
-      final Map<String, Map<String, dynamic>> lastMsgByChat = {};
+      final Map<String, JsonMap> lastMsgByChat = {};
       final Map<String, int> unreadByChat = {};
       for (final m in (recentMsgs as List)) {
-        final map = m as Map<String, dynamic>;
+        final map = m as JsonMap;
         final cid = map['chat_id'] as String;
         lastMsgByChat.putIfAbsent(cid, () => map);
         if (map['sender_id'] != _myId && map['is_read'] != true) {
@@ -1064,7 +1076,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final List<WostChatSummary> loaded = [];
       for (final c in (chatsRows as List)) {
-        final chatMap = c as Map<String, dynamic>;
+        final chatMap = c as JsonMap;
         final cid = chatMap['id'] as String;
         final isGroup = chatMap['is_group'] == true;
         final isChannel = chatMap['is_channel'] == true;
@@ -1074,7 +1086,7 @@ class _HomeScreenState extends State<HomeScreen> {
         WostProfile? other;
         for (final m in members) {
           if (m['user_id'] != _myId && m['profiles'] != null) {
-            other = WostProfile.fromMap(m['profiles'] as Map<String, dynamic>);
+            other = WostProfile.fromMap(m['profiles'] as JsonMap);
             break;
           }
         }
@@ -1805,7 +1817,7 @@ class _FindUsersScreenState extends State<FindUsersScreen> {
       if (!mounted) return;
       setState(() {
         results = (rows as List)
-            .map((e) => WostProfile.fromMap(e as Map<String, dynamic>))
+            .map((e) => WostProfile.fromMap(e as JsonMap))
             .toList();
         loading = false;
       });
@@ -1903,7 +1915,7 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _inputCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
-  late final Stream<List>> _messagesStream;
+  late final Stream<JsonList> _messagesStream;
   Map<String, WostProfile> _membersMap = {};
 
   bool showEmojiPanel = false;
@@ -1949,7 +1961,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final map = <String, WostProfile>{};
       for (final r in (rows as List)) {
         if (r['profiles'] != null) {
-          final p = WostProfile.fromMap(r['profiles'] as Map<String, dynamic>);
+          final p = WostProfile.fromMap(r['profiles'] as JsonMap);
           map[p.id] = p;
         }
       }
@@ -2111,7 +2123,7 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Column(
           children: [
             Expanded(
-              child: StreamBuilder<List>>(
+              child: StreamBuilder<JsonList>(
                 stream: _messagesStream,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting &&
@@ -2624,8 +2636,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
           backgroundColor: s.surfaceColor,
-          title:
-              Text('Редактировать профиль', style: TextStyle(color: s.textColor)),
+          title: Text('Редактировать профиль',
+              style: TextStyle(color: s.textColor)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2660,8 +2672,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   return;
                 }
                 if (!RegExp(r'^[a-z0-9_]{3,24}$').hasMatch(newUname)) {
-                  setModalState(() => err =
-                      'Юзернейм: 3-24 символа (a-z, 0-9, _)');
+                  setModalState(
+                      () => err = 'Юзернейм: 3-24 символа (a-z, 0-9, _)');
                   return;
                 }
 
@@ -2778,7 +2790,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(height: 3),
                           Text(
                             p != null ? '@${p.username} • ${p.email}' : '',
-                            style: TextStyle(color: s.accentColor, fontSize: 13),
+                            style:
+                                TextStyle(color: s.accentColor, fontSize: 13),
                           ),
                           if (p != null && p.bio.isNotEmpty) ...[
                             const SizedBox(height: 4),
